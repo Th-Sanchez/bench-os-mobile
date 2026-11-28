@@ -103,6 +103,16 @@ export default function WorkbenchScreen() {
     queryFn: () => ordersApi.listAbandonmentEligible({ page: 0, size: 1 }),
   });
 
+  const rejectedSummaryQuery = useQuery({
+    queryKey: ['bench-queue', 'rejected-summary'],
+    queryFn: () =>
+      ordersApi.listBenchQueue({
+        status: ['REJECTED'],
+        page: 0,
+        size: 1,
+      }),
+  });
+
   const partRequestsSummaryQuery = useQuery({
     queryKey: ['part-requests-summary'],
     queryFn: () => partRequestsApi.getSummary(),
@@ -118,12 +128,16 @@ export default function WorkbenchScreen() {
   );
 
   const eligibleDiscardCount = abandonmentSummaryQuery.data?.totalElements ?? 0;
+  const rejectedWaitingCount = rejectedSummaryQuery.data?.totalElements ?? 0;
   const staleOver30Count = useMemo(() => {
     return allItems.filter(
       (item) => item.status === 'READY_FOR_PICKUP' && getWaitingDays(item) >= 30
     ).length;
   }, [allItems]);
-  const staleAlertCount = Math.max(eligibleDiscardCount, staleOver30Count);
+  const staleAlertCount = Math.max(
+    eligibleDiscardCount,
+    staleOver30Count + rejectedWaitingCount
+  );
 
   const countsByStatus = useMemo(() => {
     const counts: Record<string, number> = { ALL: allItems.length };
@@ -289,6 +303,7 @@ export default function WorkbenchScreen() {
             onPress={() => {
               void queueQuery.refetch();
               void abandonmentSummaryQuery.refetch();
+              void rejectedSummaryQuery.refetch();
             }}
             style={styles.iconBtn}
             accessibilityLabel="Refresh"
@@ -316,6 +331,7 @@ export default function WorkbenchScreen() {
             onRefresh={() => {
               void queueQuery.refetch();
               void abandonmentSummaryQuery.refetch();
+              void rejectedSummaryQuery.refetch();
               void partRequestsSummaryQuery.refetch();
               void refetchSubscription();
             }}
@@ -391,11 +407,19 @@ export default function WorkbenchScreen() {
                   >
                     {eligibleDiscardCount > 0
                       ? locale === 'pt-BR'
-                        ? `${eligibleDiscardCount} ${eligibleDiscardCount === 1 ? 'aparelho elegível' : 'aparelhos elegíveis'} para descarte`
-                        : `${eligibleDiscardCount} item(s) eligible for discard`
-                      : locale === 'pt-BR'
-                        ? `${staleOver30Count} ${staleOver30Count === 1 ? 'aparelho parado' : 'aparelhos parados'} há mais de 30 dias`
-                        : `${staleOver30Count} item(s) waiting over 30 days`}
+                        ? `${eligibleDiscardCount} ${eligibleDiscardCount === 1 ? 'aparelho elegível' : 'aparelhos elegíveis'} para descarte${rejectedWaitingCount > 0 ? ` · ${rejectedWaitingCount} ${rejectedWaitingCount === 1 ? 'recusado' : 'recusados'}` : ''}`
+                        : `${eligibleDiscardCount} item(s) eligible for discard${rejectedWaitingCount > 0 ? ` · ${rejectedWaitingCount} rejected` : ''}`
+                      : staleOver30Count > 0 && rejectedWaitingCount > 0
+                        ? locale === 'pt-BR'
+                          ? `${staleOver30Count} ${staleOver30Count === 1 ? 'parado' : 'parados'} (+30d) · ${rejectedWaitingCount} ${rejectedWaitingCount === 1 ? 'recusado aguardando retirada' : 'recusados aguardando retirada'}`
+                          : `${staleOver30Count} stale (+30d) · ${rejectedWaitingCount} rejected awaiting pickup`
+                        : staleOver30Count > 0
+                          ? locale === 'pt-BR'
+                            ? `${staleOver30Count} ${staleOver30Count === 1 ? 'aparelho parado' : 'aparelhos parados'} há mais de 30 dias`
+                            : `${staleOver30Count} item(s) waiting over 30 days`
+                          : locale === 'pt-BR'
+                            ? `${rejectedWaitingCount} ${rejectedWaitingCount === 1 ? 'aparelho recusado aguardando' : 'aparelhos recusados aguardando'} retirada`
+                            : `${rejectedWaitingCount} rejected item(s) waiting for pickup`}
                   </Text>
                 </View>
                 <ChevronRight
