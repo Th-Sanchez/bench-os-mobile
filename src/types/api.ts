@@ -165,6 +165,7 @@ export interface TenantSettingsResponse {
   defaultLaborCost: number;
   defaultEstimatedDays: number;
   workingDays: DayOfWeek[];
+  dailyRepairCapacity: number | null;
   abandonmentDays: number;
   whatsappIntakeTemplate: string | null;
   whatsappQuoteTemplate: string | null;
@@ -197,6 +198,8 @@ export interface UpdateTenantSettingsRequest {
   defaultLaborCost: number;
   defaultEstimatedDays: number;
   workingDays?: DayOfWeek[];
+  dailyRepairCapacity?: number | null;
+  clearDailyRepairCapacity?: boolean;
   abandonmentDays: number;
   whatsappIntakeTemplate?: string;
   whatsappQuoteTemplate: string;

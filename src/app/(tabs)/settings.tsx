@@ -192,6 +192,7 @@ export default function SettingsScreen() {
   const [laborCostDraft, setLaborCostDraft] = useState<string | null>(null);
   const [estimatedDaysDraft, setEstimatedDaysDraft] = useState<string | null>(null);
   const [workingDaysDraft, setWorkingDaysDraft] = useState<DayOfWeek[] | null>(null);
+  const [dailyCapacityDraft, setDailyCapacityDraft] = useState<string | null>(null);
   const [abandonmentDaysDraft, setAbandonmentDaysDraft] = useState<string | null>(null);
   const [googleReviewUrlDraft, setGoogleReviewUrlDraft] = useState<string | null>(null);
   const [deliverySignatureDraft, setDeliverySignatureDraft] = useState<boolean | null>(null);
@@ -256,6 +257,9 @@ export default function SettingsScreen() {
     (settingsData?.workingDays && settingsData.workingDays.length > 0
       ? settingsData.workingDays
       : DEFAULT_WORKING_DAYS);
+  const dailyCapacityInput =
+    dailyCapacityDraft ??
+    (settingsData?.dailyRepairCapacity != null ? String(settingsData.dailyRepairCapacity) : '');
   const abandonmentDaysInput =
     abandonmentDaysDraft ?? String(settingsData?.abandonmentDays ?? 180);
   const googleReviewUrlInput =
@@ -311,6 +315,7 @@ export default function SettingsScreen() {
       setLaborCostDraft(null);
       setEstimatedDaysDraft(null);
       setWorkingDaysDraft(null);
+      setDailyCapacityDraft(null);
       setAbandonmentDaysDraft(null);
       setGoogleReviewUrlDraft(null);
       setDeliverySignatureDraft(null);
@@ -653,10 +658,15 @@ export default function SettingsScreen() {
       return;
     }
 
+    const parsedCapacity = Number.parseInt(dailyCapacityInput.replace(/\D/g, ''), 10);
+    const hasCapacity = Number.isFinite(parsedCapacity) && parsedCapacity >= 1;
+
     updateSettingsMutation.mutate({
       defaultLaborCost: Number(labor.toFixed(2)),
       defaultEstimatedDays: estDays,
       workingDays,
+      dailyRepairCapacity: hasCapacity ? parsedCapacity : null,
+      clearDailyRepairCapacity: !hasCapacity,
       abandonmentDays: abandonDays,
       whatsappIntakeTemplate: toApiTemplate(intakeTemplate.trim()),
       whatsappQuoteTemplate: toApiTemplate(quoteTemplate.trim()),
@@ -1200,6 +1210,38 @@ export default function SettingsScreen() {
                     {locale === 'pt-BR'
                       ? 'Ao aprovar um orçamento, o prazo conta apenas os dias marcados acima (pulando domingos e folgas).'
                       : 'Quote approval calculates the due date using only selected working days.'}
+                  </Text>
+                </View>
+              </View>
+
+              {/* Daily Repair Capacity */}
+              <View style={styles.fieldGroup}>
+                <Text style={styles.fieldLabel}>
+                  {locale === 'pt-BR'
+                    ? 'Limite máximo de aparelhos por dia (opcional)'
+                    : 'Max appliances per day (optional)'}
+                </Text>
+                <View style={[styles.monoInputBox, !isOwner && styles.inputReadonly]}>
+                  <TextInput
+                    value={dailyCapacityInput}
+                    onChangeText={(val) => setDailyCapacityDraft(maskInteger(val, 3))}
+                    placeholder={locale === 'pt-BR' ? 'Ilimitado' : 'Unlimited'}
+                    placeholderTextColor={colors.textMuted}
+                    editable={isOwner}
+                    keyboardType="number-pad"
+                    maxLength={3}
+                    style={styles.monoInput}
+                  />
+                  <Text style={styles.inputSuffix}>
+                    {locale === 'pt-BR' ? 'aparelhos/dia' : 'items/day'}
+                  </Text>
+                </View>
+                <View style={styles.infoHintRow}>
+                  <Info size={13} color={colors.textMuted} />
+                  <Text style={styles.infoHintText}>
+                    {locale === 'pt-BR'
+                      ? 'Se o dia atingir esse limite ao aprovar um orçamento, o prazo passa automaticamente para o próximo dia útil com vaga. Deixe em branco para ilimitado.'
+                      : 'When a day reaches this limit on approval, the due date rolls over to the next available working day. Leave blank for unlimited.'}
                   </Text>
                 </View>
               </View>
