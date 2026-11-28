@@ -39,7 +39,7 @@ import {
   User,
   X,
 } from 'lucide-react-native';
-import { financeApi, ordersApi, photosApi } from '@/api/endpoints';
+import { financeApi, ordersApi, photosApi, tenantSettingsApi } from '@/api/endpoints';
 import { API_BASE_URL, ApiError } from '@/api/http';
 import { useAuth } from '@/auth/AuthProvider';
 import { ItemPartRequestsSection } from '@/components/orders/ItemPartRequestsSection';
@@ -72,6 +72,13 @@ import {
   sendConsolidatedOrderReceiptWhatsapp,
   shareConsolidatedOrderReceiptPdf,
 } from '@/utils/warrantyReceiptPdf';
+import { maskDateBR } from '@/utils/masks';
+import {
+  addWorkingDaysIso,
+  formatIsoToBrDate,
+  formatLocalIsoDate,
+  parseBrDateToIso,
+} from '@/utils/workingDays';
 
 const PROGRESS_STEPS: { labelPt: string; labelEn: string }[] = [
   { labelPt: 'Recebido', labelEn: 'Received' },
@@ -123,7 +130,15 @@ export default function ApplianceDetailScreen() {
   const [printingLabel, setPrintingLabel] = useState(false);
   const [cancelModalOpen, setCancelModalOpen] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
+  const [deadlineModalOpen, setDeadlineModalOpen] = useState(false);
+  const [deadlineInput, setDeadlineInput] = useState('');
+  const [deadlineError, setDeadlineError] = useState<string | null>(null);
   const [previewPhoto, setPreviewPhoto] = useState<ItemPhotoResponse | null>(null);
+
+  const settingsQuery = useQuery({
+    queryKey: ['tenant-settings'],
+    queryFn: () => tenantSettingsApi.get(),
+  });
 
   const orderQuery = useQuery({
     queryKey: ['order', orderId],
@@ -206,6 +221,47 @@ export default function ApplianceDetailScreen() {
       void queryClient.invalidateQueries({ queryKey: ['item-photos', orderId, itemId] });
     },
   });
+
+  const updateDeadlineMutation = useMutation({
+    mutationFn: (estimatedCompletionDate: string | null) =>
+      ordersApi.updateEstimatedCompletionDate(orderId, itemId, {
+        estimatedCompletionDate,
+      }),
+    onSuccess: () => {
+      invalidateAll();
+      setDeadlineModalOpen(false);
+      setDeadlineError(null);
+    },
+    onError: (err) => {
+      setDeadlineError(err instanceof ApiError ? err.message : t.common.errorGeneric);
+    },
+  });
+
+  const openDeadlineModal = () => {
+    const initialIso = item?.estimatedCompletionDate ?? formatLocalIsoDate(new Date());
+    setDeadlineInput(formatIsoToBrDate(initialIso));
+    setDeadlineError(null);
+    setDeadlineModalOpen(true);
+  };
+
+  const handleSaveDeadline = () => {
+    setDeadlineError(null);
+    const trimmed = deadlineInput.trim();
+    if (!trimmed) {
+      updateDeadlineMutation.mutate(null);
+      return;
+    }
+    const iso = parseBrDateToIso(trimmed);
+    if (!iso) {
+      setDeadlineError(
+        locale === 'pt-BR'
+          ? 'Informe uma data válida no formato DD/MM/AAAA.'
+          : 'Enter a valid date (DD/MM/YYYY).'
+      );
+      return;
+    }
+    updateDeadlineMutation.mutate(iso);
+  };
 
   const handleAddPhoto = async () => {
     const capture = async (source: 'camera' | 'library') => {
@@ -1195,7 +1251,30 @@ export default function ApplianceDetailScreen() {
                   : `Warranty: ${item.warrantyDays}d`}
               </Text>
             </View>
-            {item.estimatedCompletionDate ? (
+            {!isReadOnly &&
+            item.status !== 'DELIVERED' &&
+            item.status !== 'DISCARDED' &&
+            item.status !== 'CANCELLED' &&
+            item.status !== 'REJECTED' ? (
+              <Pressable
+                onPress={openDeadlineModal}
+                style={({ pressed }) => [
+                  styles.metaPill,
+                  styles.deadlineEditPill,
+                  pressed && { opacity: 0.78 },
+                ]}
+              >
+                <Calendar size={13} color={colors.brandPrimary} />
+                <Text style={[styles.metaPillText, styles.deadlineEditPillText]}>
+                  {item.estimatedCompletionDate
+                    ? `${locale === 'pt-BR' ? 'Prazo: ' : 'Due: '}${formatShortDate(item.estimatedCompletionDate)}`
+                    : locale === 'pt-BR'
+                      ? 'Definir prazo'
+                      : 'Set due date'}
+                </Text>
+                <Pencil size={11} color={colors.brandPrimary} />
+              </Pressable>
+            ) : item.estimatedCompletionDate ? (
               <View style={styles.metaPill}>
                 <Calendar size={13} color={colors.textSecondary} />
                 <Text style={styles.metaPillText}>
@@ -1453,6 +1532,119 @@ export default function ApplianceDetailScreen() {
           }
         }}
       />
+
+      {/* Edit Estimated Completion Date Modal */}
+      <Modal
+        visible={deadlineModalOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setDeadlineModalOpen(false)}
+      >
+        <KeyboardAvoidingView behavior="padding" style={styles.modalBackdrop}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setDeadlineModalOpen(false)}
+            accessibilityRole="button"
+            accessibilityLabel={locale === 'pt-BR' ? 'Fechar' : 'Close'}
+          />
+          <Card style={styles.cancelModalCard}>
+            <View style={styles.sectionHeaderBetween}>
+              <Text style={styles.cardSectionTitle}>
+                {locale === 'pt-BR' ? 'Alterar prazo previsto' : 'Change due date'}
+              </Text>
+              <Pressable
+                onPress={() => setDeadlineModalOpen(false)}
+                hitSlop={8}
+                accessibilityRole="button"
+              >
+                <X size={18} color={colors.textMuted} />
+              </Pressable>
+            </View>
+            <Text style={styles.mutedText}>
+              {locale === 'pt-BR'
+                ? 'Ajuste rápido em dias úteis da oficina ou informe uma data específica (atualiza o /track).'
+                : 'Quick adjust by workshop working days or enter a specific date.'}
+            </Text>
+
+            <View style={styles.deadlinePresetsRow}>
+              {[1, 2, 3, 5, 7].map((days) => {
+                const candidateIso = addWorkingDaysIso(days, settingsQuery.data?.workingDays);
+                const candidateBr = formatIsoToBrDate(candidateIso);
+                const active = deadlineInput.trim() === candidateBr;
+                return (
+                  <Pressable
+                    key={days}
+                    onPress={() => {
+                      setDeadlineInput(candidateBr);
+                      setDeadlineError(null);
+                    }}
+                    style={[
+                      styles.deadlinePresetChip,
+                      active && styles.deadlinePresetChipActive,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.deadlinePresetText,
+                        active && styles.deadlinePresetTextActive,
+                      ]}
+                    >
+                      +{days}d
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <TextInput
+              value={deadlineInput}
+              onChangeText={(val) => {
+                setDeadlineInput(maskDateBR(val));
+                if (deadlineError) setDeadlineError(null);
+              }}
+              placeholder="DD/MM/AAAA"
+              placeholderTextColor={colors.textMuted}
+              keyboardType="number-pad"
+              maxLength={10}
+              style={styles.deadlineDateInput}
+            />
+
+            {deadlineError ? (
+              <Text style={styles.deadlineErrorText}>{deadlineError}</Text>
+            ) : null}
+
+            {item.estimatedCompletionDate ? (
+              <Pressable
+                onPress={() => updateDeadlineMutation.mutate(null)}
+                disabled={updateDeadlineMutation.isPending}
+                style={styles.clearDeadlineBtn}
+              >
+                <Text style={styles.clearDeadlineText}>
+                  {locale === 'pt-BR' ? 'Remover data prevista' : 'Clear due date'}
+                </Text>
+              </Pressable>
+            ) : null}
+
+            <View style={styles.cancelActions}>
+              <Button
+                label={t.common.cancel}
+                variant="secondary"
+                fullWidth={false}
+                onPress={() => setDeadlineModalOpen(false)}
+                style={styles.flex}
+              />
+              <Button
+                label={t.common.save}
+                variant="primary"
+                fullWidth={false}
+                loading={updateDeadlineMutation.isPending}
+                onPress={handleSaveDeadline}
+                style={styles.flex}
+              />
+            </View>
+          </Card>
+        </KeyboardAvoidingView>
+      </Modal>
 
       {/* Cancellation Reason Modal */}
       <Modal
@@ -2127,5 +2319,66 @@ const styles = StyleSheet.create({
   checklistDetailTextChecked: {
     fontFamily: fonts.bodySemiBold,
     color: colors.successDark,
+  },
+  deadlineEditPill: {
+    backgroundColor: colors.brandPrimarySoft,
+    borderColor: colors.brandPrimaryBorder,
+    borderWidth: 1,
+  },
+  deadlineEditPillText: {
+    color: colors.brandPrimary,
+    fontFamily: fonts.bodySemiBold,
+  },
+  deadlinePresetsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  deadlinePresetChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    backgroundColor: colors.bgCanvas,
+  },
+  deadlinePresetChipActive: {
+    backgroundColor: colors.brandPrimarySoft,
+    borderColor: colors.brandPrimary,
+  },
+  deadlinePresetText: {
+    fontFamily: fonts.monoBold,
+    fontSize: 12,
+    color: colors.textSecondary,
+  },
+  deadlinePresetTextActive: {
+    color: colors.brandPrimary,
+  },
+  deadlineDateInput: {
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radius.md,
+    backgroundColor: colors.bgCanvas,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontFamily: fonts.monoBold,
+    fontSize: 16,
+    color: colors.textPrimary,
+    letterSpacing: 1,
+  },
+  deadlineErrorText: {
+    fontFamily: fonts.bodyMedium,
+    fontSize: 12,
+    color: colors.danger,
+  },
+  clearDeadlineBtn: {
+    alignSelf: 'flex-start',
+    paddingVertical: 4,
+  },
+  clearDeadlineText: {
+    fontFamily: fonts.bodyMedium,
+    fontSize: 12.5,
+    color: colors.textMuted,
+    textDecorationLine: 'underline',
   },
 });

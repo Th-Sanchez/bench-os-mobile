@@ -48,6 +48,7 @@ import type {
   TransactionStatus,
   TransactionType,
   TransitionItemStatusRequest,
+  UpdateEstimatedCompletionDateRequest,
   UpdateItemQuoteRequest,
   UpdatePartRequestRequest,
   UpdateShopBrandingRequest,
@@ -223,6 +224,19 @@ export const ordersApi = {
       method: 'PATCH',
       body: payload,
     }),
+
+  updateEstimatedCompletionDate: (
+    orderId: string,
+    itemId: string,
+    payload: UpdateEstimatedCompletionDateRequest
+  ) =>
+    apiRequest<ServiceOrderItemResponse>(
+      `/api/v1/orders/${orderId}/items/${itemId}/estimated-completion-date`,
+      {
+        method: 'PATCH',
+        body: payload,
+      }
+    ),
 
   transitionStatus: (orderId: string, itemId: string, payload: TransitionItemStatusRequest) =>
     apiRequest<ServiceOrderItemResponse>(`/api/v1/orders/${orderId}/items/${itemId}/status`, {
