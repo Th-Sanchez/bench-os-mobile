@@ -45,6 +45,7 @@ const FILTER_TABS: { key: FilterKey; dotColor?: string }[] = [
   { key: 'RECEIVED', dotColor: itemStatusStyles.RECEIVED.dot },
   { key: 'DIAGNOSING', dotColor: itemStatusStyles.DIAGNOSING.dot },
   { key: 'QUOTE_SENT', dotColor: itemStatusStyles.QUOTE_SENT.dot },
+  { key: 'APPROVED', dotColor: itemStatusStyles.APPROVED.dot },
   { key: 'WAITING_PARTS', dotColor: itemStatusStyles.WAITING_PARTS.dot },
   { key: 'IN_REPAIR', dotColor: itemStatusStyles.IN_REPAIR.dot },
   { key: 'READY_FOR_PICKUP', dotColor: itemStatusStyles.READY_FOR_PICKUP.dot },
