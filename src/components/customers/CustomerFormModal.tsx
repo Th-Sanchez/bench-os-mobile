@@ -23,7 +23,7 @@ import { useKeyboardVisible } from '@/hooks/useKeyboardVisible';
 import { useI18n } from '@/i18n/I18nProvider';
 import { colors, fonts, radius, spacing } from '@/theme/tokens';
 import type { CustomerResponse } from '@/types/api';
-import { maskCpfCnpj, maskPhoneBR, unmaskDigits } from '@/utils/masks';
+import { maskCpfCnpj, maskPhoneBR, unmaskCpfCnpj, unmaskDigits } from '@/utils/masks';
 
 interface CustomerFormModalProps {
   visible: boolean;
@@ -82,7 +82,7 @@ function CustomerFormBody({
       const payload = {
         name: name.trim(),
         phone: unmaskDigits(phone),
-        document: document.trim() || undefined,
+        document: unmaskCpfCnpj(document) || undefined,
         notes: notes.trim() || undefined,
       };
       return customer
@@ -227,10 +227,11 @@ function CustomerFormBody({
 
         <TextField
           label={locale === 'pt-BR' ? 'CPF / CNPJ (opcional)' : 'Document / Tax ID (optional)'}
-          placeholder="000.000.000-00"
+          placeholder="000.000.000-00 ou 00.000.000/0001-00"
           value={document}
           onChangeText={(val) => setDocument(maskCpfCnpj(val))}
-          keyboardType="number-pad"
+          autoCapitalize="characters"
+          autoCorrect={false}
           maxLength={18}
           mono
           leftIcon={<FileText size={16} color={colors.textMuted} />}

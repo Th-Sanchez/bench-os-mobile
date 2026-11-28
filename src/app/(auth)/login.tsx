@@ -28,7 +28,14 @@ import { Card } from '@/components/ui/Card';
 import { TextField } from '@/components/ui/TextField';
 import { useI18n } from '@/i18n/I18nProvider';
 import { colors, fonts, radius, spacing } from '@/theme/tokens';
-import { maskCpfCnpj, maskPhoneBR, unmaskDigits } from '@/utils/masks';
+import {
+  isValidBrazilianPhone,
+  isValidCpfOrCnpj,
+  maskCpfCnpj,
+  maskPhoneBR,
+  unmaskCpfCnpj,
+  unmaskDigits,
+} from '@/utils/masks';
 
 type AuthMode = 'login' | 'register';
 
@@ -74,8 +81,8 @@ export default function LoginScreen() {
 
     if (mode === 'register') {
       const phoneDigits = unmaskDigits(phone);
-      const docDigits = unmaskDigits(document);
-      if (!shopName.trim() || !docDigits || !phoneDigits || !ownerName.trim()) {
+      const docNormalized = unmaskCpfCnpj(document);
+      if (!shopName.trim() || !docNormalized || !phoneDigits || !ownerName.trim()) {
         setErrorMessage(
           locale === 'pt-BR'
             ? 'Preencha todos os dados da oficina e do responsável.'
@@ -83,11 +90,19 @@ export default function LoginScreen() {
         );
         return;
       }
-      if (phoneDigits.length < 10) {
+      if (!isValidCpfOrCnpj(docNormalized)) {
         setErrorMessage(
           locale === 'pt-BR'
-            ? 'Informe um telefone com DDD (10 ou 11 dígitos).'
-            : 'Please enter a valid phone number with area code.'
+            ? 'Informe um CPF ou CNPJ válido.'
+            : 'Please enter a valid CPF or CNPJ.'
+        );
+        return;
+      }
+      if (!isValidBrazilianPhone(phoneDigits)) {
+        setErrorMessage(
+          locale === 'pt-BR'
+            ? 'Informe um telefone brasileiro válido com DDD.'
+            : 'Please enter a valid Brazilian phone number with area code.'
         );
         return;
       }
@@ -108,7 +123,7 @@ export default function LoginScreen() {
       } else {
         await registerShop({
           shopName: shopName.trim(),
-          document: document.trim(),
+          document: unmaskCpfCnpj(document),
           phone: unmaskDigits(phone),
           ownerName: ownerName.trim(),
           email: email.trim(),
@@ -229,7 +244,8 @@ export default function LoginScreen() {
                     placeholder="000.000.000-00 ou 00.000.000/0001-00"
                     value={document}
                     onChangeText={(val) => setDocument(maskCpfCnpj(val))}
-                    keyboardType="number-pad"
+                    autoCapitalize="characters"
+                    autoCorrect={false}
                     maxLength={18}
                     mono
                     leftIcon={<FileText size={16} color={colors.textMuted} />}
