@@ -10,6 +10,7 @@ export const API_BASE_URL = (process.env.EXPO_PUBLIC_API_URL || DEFAULT_API_URL)
 
 export class ApiError extends Error {
   readonly status: number;
+  readonly code?: string;
   readonly problem?: ProblemDetail;
   readonly requestId?: string;
 
@@ -17,6 +18,7 @@ export class ApiError extends Error {
     super(message);
     this.name = 'ApiError';
     this.status = status;
+    this.code = problem?.code;
     this.problem = problem;
     this.requestId = requestId ?? problem?.requestId;
   }
@@ -24,6 +26,7 @@ export class ApiError extends Error {
 
 let accessTokenRef: string | null = null;
 let unauthorizedHandler: (() => void) | null = null;
+let paymentRequiredHandler: ((error: ApiError) => void) | null = null;
 
 export function setApiAccessToken(token: string | null) {
   accessTokenRef = token;
@@ -31,6 +34,10 @@ export function setApiAccessToken(token: string | null) {
 
 export function setUnauthorizedHandler(handler: (() => void) | null) {
   unauthorizedHandler = handler;
+}
+
+export function setPaymentRequiredHandler(handler: ((error: ApiError) => void) | null) {
+  paymentRequiredHandler = handler;
 }
 
 interface RequestOptions {
@@ -145,6 +152,9 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     }
 
     const apiError = new ApiError(response.status, message, problem, requestId);
+    if (response.status === 402 && paymentRequiredHandler) {
+      paymentRequiredHandler(apiError);
+    }
     captureApiError(apiError, {
       method,
       path: normalizedPath,

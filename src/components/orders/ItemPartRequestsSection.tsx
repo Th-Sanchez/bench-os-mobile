@@ -32,6 +32,7 @@ import { useAuth } from '@/auth/AuthProvider';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { useKeyboardVisible } from '@/hooks/useKeyboardVisible';
+import { useSubscriptionAccess } from '@/hooks/useSubscriptionAccess';
 import { useI18n } from '@/i18n/I18nProvider';
 import { colors, fonts, radius, spacing } from '@/theme/tokens';
 import type {
@@ -709,6 +710,7 @@ export function ItemPartRequestsSection({ orderId, item }: ItemPartRequestsSecti
   const router = useRouter();
   const { locale, t, formatCurrency } = useI18n();
   const { session } = useAuth();
+  const { isReadOnly } = useSubscriptionAccess();
   const queryClient = useQueryClient();
 
   const canWrite = session?.user.role === 'OWNER' || session?.user.role === 'TECHNICIAN';
@@ -804,11 +806,12 @@ export function ItemPartRequestsSection({ orderId, item }: ItemPartRequestsSecti
             </Pressable>
             {canWrite && !isTerminal ? (
               <Pressable
+                disabled={isReadOnly}
                 onPress={() => {
                   setEditing(null);
                   setFormOpen(true);
                 }}
-                style={styles.addBtn}
+                style={[styles.addBtn, isReadOnly && { opacity: 0.42 }]}
               >
                 <Plus size={13} color={colors.brandPrimary} />
                 <Text style={styles.addBtnText}>

@@ -38,6 +38,7 @@ import { PayTransactionModal } from '@/components/finance/PayTransactionModal';
 import { SuppliersModal } from '@/components/finance/SuppliersModal';
 import { TransactionFormModal } from '@/components/finance/TransactionFormModal';
 import { Button } from '@/components/ui/Button';
+import { useSubscriptionAccess } from '@/hooks/useSubscriptionAccess';
 import { useI18n } from '@/i18n/I18nProvider';
 import { formatTransactionDescription } from '@/utils/transactionDescription';
 import { colors, fonts, radius, spacing } from '@/theme/tokens';
@@ -134,6 +135,7 @@ function toLocalIsoDate(date: Date): string {
 
 export default function FinanceDashboardScreen() {
   const { session, isOwner } = useAuth();
+  const { isReadOnly } = useSubscriptionAccess();
   const { locale, t, formatCurrency, formatShortDate } = useI18n();
   const insets = useSafeAreaInsets();
 
@@ -1050,9 +1052,15 @@ export default function FinanceDashboardScreen() {
 
       {/* Floating Action Button (+ Lançar) */}
       <Pressable
+        disabled={isReadOnly}
         onPress={() => setEntryModalOpen(true)}
-        style={({ pressed }) => [styles.fab, pressed && styles.fabPressed]}
+        style={({ pressed }) => [
+          styles.fab,
+          pressed && !isReadOnly && styles.fabPressed,
+          isReadOnly && { opacity: 0.42 },
+        ]}
         accessibilityRole="button"
+        accessibilityState={{ disabled: isReadOnly }}
         accessibilityLabel={locale === 'pt-BR' ? 'Novo lançamento' : 'New entry'}
       >
         <Plus size={17} color={colors.textOnDark} strokeWidth={2.5} />

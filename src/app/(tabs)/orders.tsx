@@ -35,6 +35,7 @@ import {
 } from '@/components/orders/WhatsappStageModal';
 import { Button } from '@/components/ui/Button';
 import { StatusBadge } from '@/components/ui/StatusBadge';
+import { useSubscriptionAccess } from '@/hooks/useSubscriptionAccess';
 import { useI18n } from '@/i18n/I18nProvider';
 import { usePrintPreferences } from '@/settings/PrintPreferencesContext';
 import { colors, fonts, radius, spacing } from '@/theme/tokens';
@@ -87,6 +88,7 @@ function formatApplianceLabel(item: ServiceOrderItemResponse): string {
 export default function OrdersScreen() {
   const router = useRouter();
   const { session } = useAuth();
+  const { isReadOnly } = useSubscriptionAccess();
   const { locale, formatCurrency, formatPhone, formatShortDate } = useI18n();
   const { mode: printMode, isPrintEnabled } = usePrintPreferences();
 
@@ -635,6 +637,7 @@ export default function OrdersScreen() {
                   <Button
                     label={locale === 'pt-BR' ? 'Criar primeira OS' : 'Create first order'}
                     fullWidth={false}
+                    disabled={isReadOnly}
                     onPress={() => router.push('/orders/new')}
                   />
                 )}
@@ -646,9 +649,15 @@ export default function OrdersScreen() {
 
       {/* Floating Action Button */}
       <Pressable
+        disabled={isReadOnly}
         onPress={() => router.push('/orders/new')}
-        style={({ pressed }) => [styles.fab, pressed && styles.fabPressed]}
+        style={({ pressed }) => [
+          styles.fab,
+          pressed && !isReadOnly && styles.fabPressed,
+          isReadOnly && { opacity: 0.42 },
+        ]}
         accessibilityRole="button"
+        accessibilityState={{ disabled: isReadOnly }}
         accessibilityLabel={locale === 'pt-BR' ? 'Nova OS' : 'New Order'}
       >
         <Plus size={18} color={colors.textOnDark} strokeWidth={2.5} />

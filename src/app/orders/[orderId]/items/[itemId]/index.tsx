@@ -55,6 +55,7 @@ import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { TagBadge } from '@/components/ui/TagBadge';
+import { useSubscriptionAccess } from '@/hooks/useSubscriptionAccess';
 import { useI18n } from '@/i18n/I18nProvider';
 import { usePrintPreferences } from '@/settings/PrintPreferencesContext';
 import { colors, fonts, radius, spacing } from '@/theme/tokens';
@@ -105,6 +106,7 @@ export default function ApplianceDetailScreen() {
   const queryClient = useQueryClient();
   const insets = useSafeAreaInsets();
   const { session } = useAuth();
+  const { isReadOnly } = useSubscriptionAccess();
   const { orderId, itemId } = useLocalSearchParams<{ orderId: string; itemId: string }>();
   const { t, locale, formatCurrency, formatPhone, formatShortDate } = useI18n();
   const { mode: printMode, isPrintEnabled } = usePrintPreferences();
@@ -427,7 +429,9 @@ export default function ApplianceDetailScreen() {
   const applianceTitle = [item.applianceType, item.brand, item.model].filter(Boolean).join(' ');
   const activeStep = getProgressStepIndex(item.status);
   const isQuoteEditable =
-    canDoTechnicalWork && (item.status === 'DIAGNOSING' || item.status === 'QUOTE_SENT');
+    canDoTechnicalWork &&
+    !isReadOnly &&
+    (item.status === 'DIAGNOSING' || item.status === 'QUOTE_SENT');
   const isQuoteLocked =
     item.status === 'APPROVED' || item.status === 'WAITING_PARTS' || item.status === 'IN_REPAIR';
   const currentStagePhotos = photosByStage[selectedPhotoStage];
@@ -450,6 +454,7 @@ export default function ApplianceDetailScreen() {
           <Button
             label={locale === 'pt-BR' ? 'Iniciar Diagnóstico' : 'Start Diagnosis'}
             loading={busy}
+            disabled={isReadOnly}
             onPress={() => transitionMutation.mutate({ status: 'DIAGNOSING' })}
             style={styles.primaryBarBtn}
           />
@@ -471,12 +476,14 @@ export default function ApplianceDetailScreen() {
                 label={locale === 'pt-BR' ? 'Orçamento' : 'Quote'}
                 variant="secondary"
                 loading={busy}
+                disabled={isReadOnly}
                 onPress={() => transitionMutation.mutate({ status: 'QUOTE_SENT' })}
                 style={styles.decisionHalfBtn}
               />
               <Button
                 label={locale === 'pt-BR' ? 'Coberto (R$ 0)' : 'Covered ($0)'}
                 loading={busy}
+                disabled={isReadOnly}
                 onPress={() => transitionMutation.mutate({ status: 'APPROVED' })}
                 style={styles.decisionHalfBtn}
               />
@@ -487,6 +494,7 @@ export default function ApplianceDetailScreen() {
           <Button
             label={locale === 'pt-BR' ? 'Enviar Orçamento' : 'Send Quote'}
             loading={busy}
+            disabled={isReadOnly}
             onPress={() => transitionMutation.mutate({ status: 'QUOTE_SENT' })}
             style={styles.primaryBarBtn}
           />
@@ -498,12 +506,14 @@ export default function ApplianceDetailScreen() {
               label={locale === 'pt-BR' ? 'Recusar' : 'Reject'}
               variant="dangerOutline"
               loading={busy}
+              disabled={isReadOnly}
               onPress={() => transitionMutation.mutate({ status: 'REJECTED' })}
               style={styles.decisionHalfBtn}
             />
             <Button
               label={locale === 'pt-BR' ? 'Aprovar' : 'Approve'}
               loading={busy}
+              disabled={isReadOnly}
               onPress={() => transitionMutation.mutate({ status: 'APPROVED' })}
               style={styles.decisionHalfBtn}
             />
@@ -525,12 +535,14 @@ export default function ApplianceDetailScreen() {
               label={locale === 'pt-BR' ? 'Peça' : 'Parts'}
               variant="secondary"
               loading={busy}
+              disabled={isReadOnly}
               onPress={() => transitionMutation.mutate({ status: 'WAITING_PARTS' })}
               style={styles.decisionHalfBtn}
             />
             <Button
               label={locale === 'pt-BR' ? 'Consertar' : 'Repair'}
               loading={busy}
+              disabled={isReadOnly}
               onPress={() => transitionMutation.mutate({ status: 'IN_REPAIR' })}
               style={styles.decisionHalfBtn}
             />
@@ -548,6 +560,7 @@ export default function ApplianceDetailScreen() {
           <Button
             label={locale === 'pt-BR' ? 'Iniciar Conserto' : 'Start Repair'}
             loading={busy}
+            disabled={isReadOnly}
             onPress={() => transitionMutation.mutate({ status: 'IN_REPAIR' })}
             style={styles.primaryBarBtn}
           />
@@ -564,6 +577,7 @@ export default function ApplianceDetailScreen() {
           <Button
             label={locale === 'pt-BR' ? 'Marcar Pronto' : 'Mark Ready'}
             loading={busy}
+            disabled={isReadOnly}
             icon={<CheckCircle2 size={17} color={colors.textOnDark} />}
             onPress={() => transitionMutation.mutate({ status: 'READY_FOR_PICKUP' })}
             style={styles.primaryBarBtn}
@@ -582,6 +596,7 @@ export default function ApplianceDetailScreen() {
                   ? 'Registrar Entrega'
                   : 'Deliver Item'
             }
+            disabled={isReadOnly}
             icon={<CheckCircle2 size={17} color={colors.textOnDark} />}
             onPress={() =>
               router.push({
@@ -857,8 +872,8 @@ export default function ApplianceDetailScreen() {
             </Text>
             <Pressable
               onPress={() => void handleAddPhoto()}
-              disabled={uploadingPhoto}
-              style={styles.addPhotoPill}
+              disabled={uploadingPhoto || isReadOnly}
+              style={[styles.addPhotoPill, isReadOnly && { opacity: 0.42 }]}
             >
               {uploadingPhoto ? (
                 <ActivityIndicator size="small" color={colors.brandPrimary} />
@@ -1332,6 +1347,7 @@ export default function ApplianceDetailScreen() {
                       : 'Open Warranty Return'
                   }
                   variant="secondary"
+                  disabled={isReadOnly}
                   icon={<RotateCcw size={15} color={colors.brandPrimary} />}
                   onPress={() => setWarrantyReturnModalOpen(true)}
                 />

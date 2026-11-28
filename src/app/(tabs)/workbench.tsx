@@ -16,7 +16,9 @@ import { useQuery } from '@tanstack/react-query';
 import { Archive, Bell, ChevronRight, Plus, QrCode, Search, ShoppingCart, User, Wrench, X } from 'lucide-react-native';
 import { ordersApi, partRequestsApi } from '@/api/endpoints';
 import { useAuth } from '@/auth/AuthProvider';
+import { MobileSubscriptionBanner } from '@/components/billing/MobileSubscriptionBanner';
 import { QrScannerModal } from '@/components/workbench/QrScannerModal';
+import { useSubscriptionAccess } from '@/hooks/useSubscriptionAccess';
 import { getWaitingDays } from '@/utils/staleItems';
 import { Button } from '@/components/ui/Button';
 import { StatusBadge } from '@/components/ui/StatusBadge';
@@ -72,6 +74,7 @@ function formatRelativeTime(iso: string, locale: 'pt-BR' | 'en'): string {
 export default function WorkbenchScreen() {
   const router = useRouter();
   const { session } = useAuth();
+  const { isReadOnly, refetchSubscription } = useSubscriptionAccess();
   const { t, locale, formatCurrency, formatShortDate } = useI18n();
   const { scannerEnabled } = usePrintPreferences();
 
@@ -313,6 +316,7 @@ export default function WorkbenchScreen() {
               void queueQuery.refetch();
               void abandonmentSummaryQuery.refetch();
               void partRequestsSummaryQuery.refetch();
+              void refetchSubscription();
             }}
             tintColor={colors.brandPrimary}
           />
@@ -356,6 +360,9 @@ export default function WorkbenchScreen() {
                 </Pressable>
               ) : null}
             </View>
+
+            {/* Play-Store-safe Subscription Status Notice */}
+            <MobileSubscriptionBanner />
 
             {/* Stale / Discard Alert Callout */}
             {staleAlertCount > 0 ? (
@@ -471,8 +478,14 @@ export default function WorkbenchScreen() {
 
       {/* Floating Action Button: + Nova OS */}
       <Pressable
+        disabled={isReadOnly}
         onPress={() => router.push('/orders/new')}
-        style={({ pressed }) => [styles.fab, pressed && styles.fabPressed]}
+        style={({ pressed }) => [
+          styles.fab,
+          pressed && !isReadOnly && styles.fabPressed,
+          isReadOnly && { opacity: 0.42 },
+        ]}
+        accessibilityState={{ disabled: isReadOnly }}
       >
         <Plus size={18} color={colors.textOnDark} strokeWidth={2.5} />
         <Text style={styles.fabLabel}>{locale === 'pt-BR' ? 'Nova OS' : 'New Order'}</Text>

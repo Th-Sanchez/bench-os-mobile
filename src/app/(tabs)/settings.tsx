@@ -53,6 +53,7 @@ import { ResetMemberPasswordModal } from '@/components/settings/ResetMemberPassw
 import { TeamMemberModal } from '@/components/settings/TeamMemberModal';
 import { Button } from '@/components/ui/Button';
 import { useI18n } from '@/i18n/I18nProvider';
+import { MobileSubscriptionCard } from '@/components/billing/MobileSubscriptionCard';
 import { usePushNotifications } from '@/notifications/PushNotificationsContext';
 import { getAppVersionLabel, isSentryConfigured } from '@/observability/sentry';
 import { useNetworkStatus } from '@/offline/NetworkStatusContext';
@@ -948,6 +949,9 @@ export default function SettingsScreen() {
                 </Pressable>
               </View>
             </View>
+
+            {/* Group 2.5: Plano da Oficina (somente leitura · Play Store compliant) */}
+            <MobileSubscriptionCard />
 
             {/* Group 3: Ajuda & Conta */}
             <View style={styles.menuGroup}>

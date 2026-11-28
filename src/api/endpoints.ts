@@ -39,6 +39,7 @@ import type {
   ResetPasswordRequest,
   ServiceOrderItemResponse,
   ServiceOrderResponse,
+  SubscriptionResponse,
   SupplierResponse,
   TechnicianOptionResponse,
   TenantSettingsResponse,
@@ -393,4 +394,8 @@ export const financeApi = {
 
   listItemPayments: (itemId: string) =>
     apiRequest<ItemPaymentSummaryResponse[]>(`/api/v1/finance/order-items/${itemId}/payments`),
+};
+
+export const billingApi = {
+  getSubscription: () => apiRequest<SubscriptionResponse>('/api/v1/billing/subscription'),
 };

@@ -22,6 +22,7 @@ import { useAuth } from '@/auth/AuthProvider';
 import { CustomerFormModal } from '@/components/customers/CustomerFormModal';
 import { PhoneContactsModal } from '@/components/customers/PhoneContactsModal';
 import { Button } from '@/components/ui/Button';
+import { useSubscriptionAccess } from '@/hooks/useSubscriptionAccess';
 import { useI18n } from '@/i18n/I18nProvider';
 import { colors, fonts, radius, spacing } from '@/theme/tokens';
 import type { CustomerResponse } from '@/types/api';
@@ -51,6 +52,7 @@ function buildWhatsappUrl(normalizedPhone: string): string {
 export default function CustomersScreen() {
   const router = useRouter();
   const { session } = useAuth();
+  const { isReadOnly } = useSubscriptionAccess();
   const { t, locale, formatPhone } = useI18n();
 
   const [searchText, setSearchText] = useState('');
@@ -157,8 +159,14 @@ export default function CustomersScreen() {
             <MessageCircle size={17} color={colors.successDark} strokeWidth={2.2} />
           </Pressable>
           <Pressable
+            disabled={isReadOnly}
             onPress={() => handleOpenNewOrder(item)}
-            style={({ pressed }) => [styles.newOrderBtn, pressed && styles.newOrderBtnPressed]}
+            style={({ pressed }) => [
+              styles.newOrderBtn,
+              pressed && !isReadOnly && styles.newOrderBtnPressed,
+              isReadOnly && { opacity: 0.42 },
+            ]}
+            accessibilityState={{ disabled: isReadOnly }}
           >
             <Text style={styles.newOrderText}>+ OS</Text>
           </Pressable>
@@ -197,8 +205,14 @@ export default function CustomersScreen() {
               <View style={styles.headerRightGroup}>
                 {Platform.OS !== 'web' ? (
                   <Pressable
+                    disabled={isReadOnly}
                     onPress={() => setImportModalVisible(true)}
-                    style={({ pressed }) => [styles.importBadgeBtn, pressed && styles.btnPressed]}
+                    style={({ pressed }) => [
+                      styles.importBadgeBtn,
+                      pressed && !isReadOnly && styles.btnPressed,
+                      isReadOnly && { opacity: 0.42 },
+                    ]}
+                    accessibilityState={{ disabled: isReadOnly }}
                   >
                     <BookUser size={14} color={colors.brandPrimary} strokeWidth={2.2} />
                     <Text style={styles.importBadgeText}>
@@ -310,6 +324,7 @@ export default function CustomersScreen() {
                   label={locale === 'pt-BR' ? 'Importar da Agenda' : 'Import Contacts'}
                   variant="secondary"
                   fullWidth={false}
+                  disabled={isReadOnly}
                   icon={<BookUser size={16} color={colors.brandPrimary} />}
                   onPress={() => setImportModalVisible(true)}
                 />
@@ -321,8 +336,14 @@ export default function CustomersScreen() {
 
       {/* Floating Action Button: + Novo Cliente */}
       <Pressable
+        disabled={isReadOnly}
         onPress={openCreateModal}
-        style={({ pressed }) => [styles.fab, pressed && styles.fabPressed]}
+        style={({ pressed }) => [
+          styles.fab,
+          pressed && !isReadOnly && styles.fabPressed,
+          isReadOnly && { opacity: 0.42 },
+        ]}
+        accessibilityState={{ disabled: isReadOnly }}
       >
         <UserPlus size={17} color={colors.textOnDark} strokeWidth={2.3} />
         <Text style={styles.fabText}>
