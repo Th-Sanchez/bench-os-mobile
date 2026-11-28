@@ -1057,6 +1057,41 @@ export default function ApplianceDetailScreen() {
             </View>
           </View>
 
+          {item.status === 'DIAGNOSING' &&
+          (item.totalPrice > 0 ||
+            Boolean(item.technicalDiagnosis) ||
+            (item.quoteOptions?.length ?? 0) > 0) ? (
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 8,
+                backgroundColor: colors.warningSoft,
+                borderWidth: 1,
+                borderColor: colors.warningBorder,
+                borderRadius: radius.md,
+                paddingHorizontal: 10,
+                paddingVertical: 8,
+                marginBottom: spacing.sm,
+              }}
+            >
+              <Lock size={14} color={colors.warningDark} />
+              <Text
+                style={{
+                  flex: 1,
+                  fontFamily: fonts.bodyMedium,
+                  fontSize: 11.5,
+                  lineHeight: 16,
+                  color: colors.warningDark,
+                }}
+              >
+                {locale === 'pt-BR'
+                  ? 'Rascunho interno — o cliente só vê este orçamento no /track após clicar em Enviar Orçamento.'
+                  : 'Internal draft — hidden from customer on /track until you tap Send Quote.'}
+              </Text>
+            </View>
+          ) : null}
+
           {item.quoteOptions && item.quoteOptions.length > 1 ? (
             <View
               style={{
