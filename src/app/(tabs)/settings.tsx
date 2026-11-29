@@ -53,6 +53,7 @@ import { ResetMemberPasswordModal } from '@/components/settings/ResetMemberPassw
 import { TeamMemberModal } from '@/components/settings/TeamMemberModal';
 import { Button } from '@/components/ui/Button';
 import { useI18n } from '@/i18n/I18nProvider';
+import { MobileSubscriptionCard } from '@/components/billing/MobileSubscriptionCard';
 import { usePushNotifications } from '@/notifications/PushNotificationsContext';
 import { getAppVersionLabel, isSentryConfigured } from '@/observability/sentry';
 import { useNetworkStatus } from '@/offline/NetworkStatusContext';
@@ -66,6 +67,7 @@ import {
 } from '@/settings/PrintPreferencesContext';
 import { colors, fonts, radius, spacing } from '@/theme/tokens';
 import type {
+  DayOfWeek,
   Role,
   UpdateTenantSettingsRequest,
   UserResponse,
@@ -82,6 +84,11 @@ import {
   maskInteger,
   parseCurrencyBRL,
 } from '@/utils/masks';
+import {
+  DEFAULT_WORKING_DAYS,
+  WEEKDAY_CHIPS,
+  formatWorkingDaysSummary,
+} from '@/utils/workingDays';
 
 const TEMPLATE_PLACEHOLDERS = [
   { api: '{customerName}', ptBr: '{nomeCliente}' },
@@ -184,6 +191,8 @@ export default function SettingsScreen() {
 
   const [laborCostDraft, setLaborCostDraft] = useState<string | null>(null);
   const [estimatedDaysDraft, setEstimatedDaysDraft] = useState<string | null>(null);
+  const [workingDaysDraft, setWorkingDaysDraft] = useState<DayOfWeek[] | null>(null);
+  const [dailyCapacityDraft, setDailyCapacityDraft] = useState<string | null>(null);
   const [abandonmentDaysDraft, setAbandonmentDaysDraft] = useState<string | null>(null);
   const [googleReviewUrlDraft, setGoogleReviewUrlDraft] = useState<string | null>(null);
   const [deliverySignatureDraft, setDeliverySignatureDraft] = useState<boolean | null>(null);
@@ -243,6 +252,14 @@ export default function SettingsScreen() {
     laborCostDraft ?? formatCurrencyInput(Number(settingsData?.defaultLaborCost ?? 0));
   const estimatedDaysInput =
     estimatedDaysDraft ?? String(settingsData?.defaultEstimatedDays ?? 3);
+  const workingDays: DayOfWeek[] =
+    workingDaysDraft ??
+    (settingsData?.workingDays && settingsData.workingDays.length > 0
+      ? settingsData.workingDays
+      : DEFAULT_WORKING_DAYS);
+  const dailyCapacityInput =
+    dailyCapacityDraft ??
+    (settingsData?.dailyRepairCapacity != null ? String(settingsData.dailyRepairCapacity) : '');
   const abandonmentDaysInput =
     abandonmentDaysDraft ?? String(settingsData?.abandonmentDays ?? 180);
   const googleReviewUrlInput =
@@ -297,6 +314,8 @@ export default function SettingsScreen() {
       await queryClient.invalidateQueries({ queryKey: ['tenant-settings'] });
       setLaborCostDraft(null);
       setEstimatedDaysDraft(null);
+      setWorkingDaysDraft(null);
+      setDailyCapacityDraft(null);
       setAbandonmentDaysDraft(null);
       setGoogleReviewUrlDraft(null);
       setDeliverySignatureDraft(null);
@@ -639,9 +658,15 @@ export default function SettingsScreen() {
       return;
     }
 
+    const parsedCapacity = Number.parseInt(dailyCapacityInput.replace(/\D/g, ''), 10);
+    const hasCapacity = Number.isFinite(parsedCapacity) && parsedCapacity >= 1;
+
     updateSettingsMutation.mutate({
       defaultLaborCost: Number(labor.toFixed(2)),
       defaultEstimatedDays: estDays,
+      workingDays,
+      dailyRepairCapacity: hasCapacity ? parsedCapacity : null,
+      clearDailyRepairCapacity: !hasCapacity,
       abandonmentDays: abandonDays,
       whatsappIntakeTemplate: toApiTemplate(intakeTemplate.trim()),
       whatsappQuoteTemplate: toApiTemplate(quoteTemplate.trim()),
@@ -949,6 +974,9 @@ export default function SettingsScreen() {
               </View>
             </View>
 
+            {/* Group 2.5: Plano da Oficina (somente leitura · Play Store compliant) */}
+            <MobileSubscriptionCard />
+
             {/* Group 3: Ajuda & Conta */}
             <View style={styles.menuGroup}>
               <Text style={styles.menuGroupLabel}>
@@ -1099,7 +1127,7 @@ export default function SettingsScreen() {
 
                 <View style={styles.colField}>
                   <Text style={styles.fieldLabel}>
-                    {locale === 'pt-BR' ? 'Prazo padrão (dias)' : 'Default ETA (days)'}
+                    {locale === 'pt-BR' ? 'Prazo padrão (dias úteis)' : 'Default ETA (work days)'}
                   </Text>
                   <View style={[styles.monoInputBox, !isOwner && styles.inputReadonly]}>
                     <TextInput
@@ -1114,6 +1142,107 @@ export default function SettingsScreen() {
                       {locale === 'pt-BR' ? 'dias' : 'days'}
                     </Text>
                   </View>
+                </View>
+              </View>
+
+              {/* Workshop Working Days */}
+              <View style={styles.fieldGroup}>
+                <View style={styles.workingDaysHeader}>
+                  <Text style={styles.fieldLabel}>
+                    {locale === 'pt-BR'
+                      ? 'Dias de funcionamento da oficina'
+                      : 'Workshop working days'}
+                  </Text>
+                  <View style={styles.workingDaysSummaryPill}>
+                    <Text style={styles.workingDaysSummaryText}>
+                      {formatWorkingDaysSummary(workingDays, locale)}
+                    </Text>
+                  </View>
+                </View>
+                <View style={styles.weekdayChipsRow}>
+                  {WEEKDAY_CHIPS.map((chip) => {
+                    const selected = workingDays.includes(chip.day);
+                    return (
+                      <Pressable
+                        key={chip.day}
+                        disabled={!isOwner}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected }}
+                        accessibilityLabel={locale === 'pt-BR' ? chip.fullPt : chip.fullEn}
+                        onPress={() => {
+                          if (!isOwner) return;
+                          if (selected) {
+                            if (workingDays.length <= 1) {
+                              Alert.alert(
+                                locale === 'pt-BR' ? 'Atenção' : 'Notice',
+                                locale === 'pt-BR'
+                                  ? 'Mantenha pelo menos um dia útil selecionado.'
+                                  : 'Keep at least one working day selected.'
+                              );
+                              return;
+                            }
+                            setWorkingDaysDraft(workingDays.filter((d) => d !== chip.day));
+                          } else {
+                            setWorkingDaysDraft([...workingDays, chip.day]);
+                          }
+                        }}
+                        style={[
+                          styles.weekdayChip,
+                          selected && styles.weekdayChipSelected,
+                          !isOwner && styles.weekdayChipDisabled,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.weekdayChipText,
+                            selected && styles.weekdayChipTextSelected,
+                          ]}
+                        >
+                          {locale === 'pt-BR' ? chip.letterPt : chip.letterEn}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+                <View style={styles.infoHintRow}>
+                  <Info size={13} color={colors.textMuted} />
+                  <Text style={styles.infoHintText}>
+                    {locale === 'pt-BR'
+                      ? 'Ao aprovar um orçamento, o prazo conta apenas os dias marcados acima (pulando domingos e folgas).'
+                      : 'Quote approval calculates the due date using only selected working days.'}
+                  </Text>
+                </View>
+              </View>
+
+              {/* Daily Repair Capacity */}
+              <View style={styles.fieldGroup}>
+                <Text style={styles.fieldLabel}>
+                  {locale === 'pt-BR'
+                    ? 'Limite máximo de aparelhos por dia (opcional)'
+                    : 'Max appliances per day (optional)'}
+                </Text>
+                <View style={[styles.monoInputBox, !isOwner && styles.inputReadonly]}>
+                  <TextInput
+                    value={dailyCapacityInput}
+                    onChangeText={(val) => setDailyCapacityDraft(maskInteger(val, 3))}
+                    placeholder={locale === 'pt-BR' ? 'Ilimitado' : 'Unlimited'}
+                    placeholderTextColor={colors.textMuted}
+                    editable={isOwner}
+                    keyboardType="number-pad"
+                    maxLength={3}
+                    style={styles.monoInput}
+                  />
+                  <Text style={styles.inputSuffix}>
+                    {locale === 'pt-BR' ? 'aparelhos/dia' : 'items/day'}
+                  </Text>
+                </View>
+                <View style={styles.infoHintRow}>
+                  <Info size={13} color={colors.textMuted} />
+                  <Text style={styles.infoHintText}>
+                    {locale === 'pt-BR'
+                      ? 'Se o dia atingir esse limite ao aprovar um orçamento, o prazo passa automaticamente para o próximo dia útil com vaga. Deixe em branco para ilimitado.'
+                      : 'When a day reaches this limit on approval, the due date rolls over to the next available working day. Leave blank for unlimited.'}
+                  </Text>
                 </View>
               </View>
 
@@ -3132,5 +3261,54 @@ const styles = StyleSheet.create({
     height: 1,
     backgroundColor: colors.bgSubtle,
     marginLeft: 64,
+  },
+  workingDaysHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  workingDaysSummaryPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: radius.pill,
+    backgroundColor: colors.brandPrimarySoft,
+    borderWidth: 1,
+    borderColor: colors.brandPrimaryBorder,
+  },
+  workingDaysSummaryText: {
+    fontFamily: fonts.bodySemiBold,
+    fontSize: 11,
+    color: colors.brandPrimary,
+  },
+  weekdayChipsRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: 6,
+  },
+  weekdayChip: {
+    flex: 1,
+    height: 40,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    backgroundColor: colors.bgCanvas,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  weekdayChipSelected: {
+    backgroundColor: colors.brandPrimary,
+    borderColor: colors.brandPrimary,
+  },
+  weekdayChipDisabled: {
+    opacity: 0.65,
+  },
+  weekdayChipText: {
+    fontFamily: fonts.bodyBold,
+    fontSize: 13,
+    color: colors.textSecondary,
+  },
+  weekdayChipTextSelected: {
+    color: colors.textOnDark,
   },
 });

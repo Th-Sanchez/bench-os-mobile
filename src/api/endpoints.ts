@@ -10,12 +10,14 @@ import type {
   CreateServiceOrderRequest,
   CreateUserRequest,
   CreateWarrantyReturnRequest,
+  CustomerOriginsResponse,
   CustomerResponse,
   DailyCashClosingResponse,
   DeliverItemRequest,
   FinancialSummaryResponse,
   FinancialTransactionResponse,
   ForgotPasswordRequest,
+  GeocodeMissingResultResponse,
   ItemPaymentSummaryResponse,
   ItemPhotoResponse,
   ItemStatus,
@@ -39,6 +41,7 @@ import type {
   ResetPasswordRequest,
   ServiceOrderItemResponse,
   ServiceOrderResponse,
+  SubscriptionResponse,
   SupplierResponse,
   TechnicianOptionResponse,
   TenantSettingsResponse,
@@ -47,6 +50,7 @@ import type {
   TransactionStatus,
   TransactionType,
   TransitionItemStatusRequest,
+  UpdateEstimatedCompletionDateRequest,
   UpdateItemQuoteRequest,
   UpdatePartRequestRequest,
   UpdateShopBrandingRequest,
@@ -174,6 +178,12 @@ export const customersApi = {
     apiRequest<CustomerResponse>(`/api/v1/customers/${id}`, { method: 'PUT', body: payload }),
   remove: (id: string) =>
     apiRequest<void>(`/api/v1/customers/${id}`, { method: 'DELETE' }),
+  getOrigins: () =>
+    apiRequest<CustomerOriginsResponse>('/api/v1/customers/origins'),
+  geocodeMissing: () =>
+    apiRequest<GeocodeMissingResultResponse>('/api/v1/customers/geocode-missing', {
+      method: 'POST',
+    }),
 };
 
 export const ordersApi = {
@@ -222,6 +232,19 @@ export const ordersApi = {
       method: 'PATCH',
       body: payload,
     }),
+
+  updateEstimatedCompletionDate: (
+    orderId: string,
+    itemId: string,
+    payload: UpdateEstimatedCompletionDateRequest
+  ) =>
+    apiRequest<ServiceOrderItemResponse>(
+      `/api/v1/orders/${orderId}/items/${itemId}/estimated-completion-date`,
+      {
+        method: 'PATCH',
+        body: payload,
+      }
+    ),
 
   transitionStatus: (orderId: string, itemId: string, payload: TransitionItemStatusRequest) =>
     apiRequest<ServiceOrderItemResponse>(`/api/v1/orders/${orderId}/items/${itemId}/status`, {
@@ -393,4 +416,8 @@ export const financeApi = {
 
   listItemPayments: (itemId: string) =>
     apiRequest<ItemPaymentSummaryResponse[]>(`/api/v1/finance/order-items/${itemId}/payments`),
+};
+
+export const billingApi = {
+  getSubscription: () => apiRequest<SubscriptionResponse>('/api/v1/billing/subscription'),
 };

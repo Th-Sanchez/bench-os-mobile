@@ -2,6 +2,15 @@ export type Role = 'OWNER' | 'ATTENDANT' | 'TECHNICIAN';
 
 export type CommissionBasis = 'LABOR_ONLY' | 'TOTAL_PRICE' | 'NET_PROFIT';
 
+export type DayOfWeek =
+  | 'SUNDAY'
+  | 'MONDAY'
+  | 'TUESDAY'
+  | 'WEDNESDAY'
+  | 'THURSDAY'
+  | 'FRIDAY'
+  | 'SATURDAY';
+
 export type DevicePlatform = 'ANDROID' | 'IOS' | 'WEB';
 
 export type Voltage = 'V110' | 'V220' | 'BIVOLT' | 'BATTERY' | 'UNKNOWN';
@@ -57,6 +66,7 @@ export interface ProblemDetail {
   title?: string;
   status?: number;
   detail?: string;
+  code?: string;
   errors?: Record<string, string>;
   timestamp?: string;
   requestId?: string;
@@ -154,6 +164,8 @@ export interface TenantSettingsResponse {
   tenantId: string;
   defaultLaborCost: number;
   defaultEstimatedDays: number;
+  workingDays: DayOfWeek[];
+  dailyRepairCapacity: number | null;
   abandonmentDays: number;
   whatsappIntakeTemplate: string | null;
   whatsappQuoteTemplate: string | null;
@@ -185,6 +197,9 @@ export interface UpdateShopBrandingRequest {
 export interface UpdateTenantSettingsRequest {
   defaultLaborCost: number;
   defaultEstimatedDays: number;
+  workingDays?: DayOfWeek[];
+  dailyRepairCapacity?: number | null;
+  clearDailyRepairCapacity?: boolean;
   abandonmentDays: number;
   whatsappIntakeTemplate?: string;
   whatsappQuoteTemplate: string;
@@ -206,6 +221,14 @@ export interface CustomerResponse {
   phone: string;
   document: string | null;
   notes: string | null;
+  zipCode: string | null;
+  street: string | null;
+  streetNumber: string | null;
+  neighborhood: string | null;
+  city: string | null;
+  state: string | null;
+  latitude: number | null;
+  longitude: number | null;
   createdAt: string;
 }
 
@@ -214,6 +237,14 @@ export interface UpsertCustomerRequest {
   phone: string;
   document?: string;
   notes?: string;
+  zipCode?: string;
+  street?: string;
+  streetNumber?: string;
+  neighborhood?: string;
+  city?: string;
+  state?: string;
+  latitude?: number | null;
+  longitude?: number | null;
 }
 
 export interface BatchImportCustomersRequest {
@@ -225,6 +256,58 @@ export interface BatchImportCustomersResponse {
   duplicatesSkipped: number;
   invalidSkipped: number;
   customers: CustomerResponse[];
+}
+
+export interface WorkshopLocation {
+  name: string;
+  address: string | null;
+  latitude: number | null;
+  longitude: number | null;
+}
+
+export interface CustomerNeighborhoodSummary {
+  neighborhood: string;
+  city: string | null;
+  state: string | null;
+  customerCount: number;
+  sharePercent: number;
+  centerLat: number | null;
+  centerLng: number | null;
+}
+
+export interface CustomerCitySummary {
+  city: string;
+  state: string | null;
+  customerCount: number;
+  sharePercent: number;
+}
+
+export interface CustomerGeoPoint {
+  customerId: string;
+  customerName: string;
+  phone: string;
+  neighborhood: string | null;
+  city: string | null;
+  state: string | null;
+  formattedAddress: string | null;
+  latitude: number;
+  longitude: number;
+}
+
+export interface CustomerOriginsResponse {
+  totalCustomers: number;
+  customersWithAddress: number;
+  mappedCustomers: number;
+  unmappedWithAddress: number;
+  workshop: WorkshopLocation | null;
+  neighborhoods: CustomerNeighborhoodSummary[];
+  cities: CustomerCitySummary[];
+  points: CustomerGeoPoint[];
+}
+
+export interface GeocodeMissingResultResponse {
+  geocodedCount: number;
+  remainingCount: number;
 }
 
 // Order
@@ -342,6 +425,10 @@ export interface AssignTechnicianRequest {
   technicianId: string | null;
   commissionPercent?: number | null;
   clearCommissionOverride?: boolean;
+}
+
+export interface UpdateEstimatedCompletionDateRequest {
+  estimatedCompletionDate: string | null;
 }
 
 export interface CreateWarrantyReturnRequest {
@@ -697,4 +784,31 @@ export interface ItemPaymentSummaryResponse {
   paymentMethod: TransactionPaymentMethod;
   amount: number;
   paidAt: string;
+}
+
+// Billing & Subscriptions (Read-only companion view on mobile — Play Store compliant)
+export type PlanCode = 'TRIAL' | 'SOLO' | 'TEAM' | 'CUSTOM';
+export type SubscriptionStatus = 'TRIALING' | 'ACTIVE' | 'PAST_DUE' | 'CANCELED' | 'EXPIRED';
+export type BillingProvider = 'ASAAS' | 'MERCADO_PAGO' | 'STRIPE' | 'MANUAL';
+export type PlanFeature = 'TECHNICIAN_COMMISSIONS' | 'WORKSHOP_ANALYTICS' | 'SHOP_BRANDING';
+
+export interface SubscriptionResponse {
+  tenantId: string;
+  planCode: PlanCode;
+  pendingPlanCode: PlanCode | null;
+  status: SubscriptionStatus;
+  billingExempt: boolean;
+  readOnly: boolean;
+  gatewayConfigured: boolean;
+  maxActiveUsers: number;
+  activeUsersCount: number;
+  trialEndsAt: string | null;
+  daysRemainingInTrial: number | null;
+  currentPeriodStart: string | null;
+  currentPeriodEnd: string | null;
+  gracePeriodEndsAt: string | null;
+  canceledAt: string | null;
+  gatewayProvider: BillingProvider;
+  latestInvoiceUrl: string | null;
+  features: PlanFeature[];
 }

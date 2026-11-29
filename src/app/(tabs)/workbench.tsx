@@ -16,7 +16,9 @@ import { useQuery } from '@tanstack/react-query';
 import { Archive, Bell, ChevronRight, Plus, QrCode, Search, ShoppingCart, User, Wrench, X } from 'lucide-react-native';
 import { ordersApi, partRequestsApi } from '@/api/endpoints';
 import { useAuth } from '@/auth/AuthProvider';
+import { MobileSubscriptionBanner } from '@/components/billing/MobileSubscriptionBanner';
 import { QrScannerModal } from '@/components/workbench/QrScannerModal';
+import { useSubscriptionAccess } from '@/hooks/useSubscriptionAccess';
 import { getWaitingDays } from '@/utils/staleItems';
 import { Button } from '@/components/ui/Button';
 import { StatusBadge } from '@/components/ui/StatusBadge';
@@ -43,6 +45,7 @@ const FILTER_TABS: { key: FilterKey; dotColor?: string }[] = [
   { key: 'RECEIVED', dotColor: itemStatusStyles.RECEIVED.dot },
   { key: 'DIAGNOSING', dotColor: itemStatusStyles.DIAGNOSING.dot },
   { key: 'QUOTE_SENT', dotColor: itemStatusStyles.QUOTE_SENT.dot },
+  { key: 'APPROVED', dotColor: itemStatusStyles.APPROVED.dot },
   { key: 'WAITING_PARTS', dotColor: itemStatusStyles.WAITING_PARTS.dot },
   { key: 'IN_REPAIR', dotColor: itemStatusStyles.IN_REPAIR.dot },
   { key: 'READY_FOR_PICKUP', dotColor: itemStatusStyles.READY_FOR_PICKUP.dot },
@@ -72,6 +75,7 @@ function formatRelativeTime(iso: string, locale: 'pt-BR' | 'en'): string {
 export default function WorkbenchScreen() {
   const router = useRouter();
   const { session } = useAuth();
+  const { isReadOnly, refetchSubscription } = useSubscriptionAccess();
   const { t, locale, formatCurrency, formatShortDate } = useI18n();
   const { scannerEnabled } = usePrintPreferences();
 
@@ -99,6 +103,16 @@ export default function WorkbenchScreen() {
     queryFn: () => ordersApi.listAbandonmentEligible({ page: 0, size: 1 }),
   });
 
+  const rejectedSummaryQuery = useQuery({
+    queryKey: ['bench-queue', 'rejected-summary'],
+    queryFn: () =>
+      ordersApi.listBenchQueue({
+        status: ['REJECTED'],
+        page: 0,
+        size: 1,
+      }),
+  });
+
   const partRequestsSummaryQuery = useQuery({
     queryKey: ['part-requests-summary'],
     queryFn: () => partRequestsApi.getSummary(),
@@ -114,12 +128,16 @@ export default function WorkbenchScreen() {
   );
 
   const eligibleDiscardCount = abandonmentSummaryQuery.data?.totalElements ?? 0;
+  const rejectedWaitingCount = rejectedSummaryQuery.data?.totalElements ?? 0;
   const staleOver30Count = useMemo(() => {
     return allItems.filter(
       (item) => item.status === 'READY_FOR_PICKUP' && getWaitingDays(item) >= 30
     ).length;
   }, [allItems]);
-  const staleAlertCount = Math.max(eligibleDiscardCount, staleOver30Count);
+  const staleAlertCount = Math.max(
+    eligibleDiscardCount,
+    staleOver30Count + rejectedWaitingCount
+  );
 
   const countsByStatus = useMemo(() => {
     const counts: Record<string, number> = { ALL: allItems.length };
@@ -285,6 +303,7 @@ export default function WorkbenchScreen() {
             onPress={() => {
               void queueQuery.refetch();
               void abandonmentSummaryQuery.refetch();
+              void rejectedSummaryQuery.refetch();
             }}
             style={styles.iconBtn}
             accessibilityLabel="Refresh"
@@ -312,7 +331,9 @@ export default function WorkbenchScreen() {
             onRefresh={() => {
               void queueQuery.refetch();
               void abandonmentSummaryQuery.refetch();
+              void rejectedSummaryQuery.refetch();
               void partRequestsSummaryQuery.refetch();
+              void refetchSubscription();
             }}
             tintColor={colors.brandPrimary}
           />
@@ -357,6 +378,9 @@ export default function WorkbenchScreen() {
               ) : null}
             </View>
 
+            {/* Play-Store-safe Subscription Status Notice */}
+            <MobileSubscriptionBanner />
+
             {/* Stale / Discard Alert Callout */}
             {staleAlertCount > 0 ? (
               <Pressable
@@ -383,11 +407,19 @@ export default function WorkbenchScreen() {
                   >
                     {eligibleDiscardCount > 0
                       ? locale === 'pt-BR'
-                        ? `${eligibleDiscardCount} ${eligibleDiscardCount === 1 ? 'aparelho elegível' : 'aparelhos elegíveis'} para descarte`
-                        : `${eligibleDiscardCount} item(s) eligible for discard`
-                      : locale === 'pt-BR'
-                        ? `${staleOver30Count} ${staleOver30Count === 1 ? 'aparelho parado' : 'aparelhos parados'} há mais de 30 dias`
-                        : `${staleOver30Count} item(s) waiting over 30 days`}
+                        ? `${eligibleDiscardCount} ${eligibleDiscardCount === 1 ? 'aparelho elegível' : 'aparelhos elegíveis'} para descarte${rejectedWaitingCount > 0 ? ` · ${rejectedWaitingCount} ${rejectedWaitingCount === 1 ? 'recusado' : 'recusados'}` : ''}`
+                        : `${eligibleDiscardCount} item(s) eligible for discard${rejectedWaitingCount > 0 ? ` · ${rejectedWaitingCount} rejected` : ''}`
+                      : staleOver30Count > 0 && rejectedWaitingCount > 0
+                        ? locale === 'pt-BR'
+                          ? `${staleOver30Count} ${staleOver30Count === 1 ? 'parado' : 'parados'} (+30d) · ${rejectedWaitingCount} ${rejectedWaitingCount === 1 ? 'recusado aguardando retirada' : 'recusados aguardando retirada'}`
+                          : `${staleOver30Count} stale (+30d) · ${rejectedWaitingCount} rejected awaiting pickup`
+                        : staleOver30Count > 0
+                          ? locale === 'pt-BR'
+                            ? `${staleOver30Count} ${staleOver30Count === 1 ? 'aparelho parado' : 'aparelhos parados'} há mais de 30 dias`
+                            : `${staleOver30Count} item(s) waiting over 30 days`
+                          : locale === 'pt-BR'
+                            ? `${rejectedWaitingCount} ${rejectedWaitingCount === 1 ? 'aparelho recusado aguardando' : 'aparelhos recusados aguardando'} retirada`
+                            : `${rejectedWaitingCount} rejected item(s) waiting for pickup`}
                   </Text>
                 </View>
                 <ChevronRight
@@ -471,8 +503,14 @@ export default function WorkbenchScreen() {
 
       {/* Floating Action Button: + Nova OS */}
       <Pressable
+        disabled={isReadOnly}
         onPress={() => router.push('/orders/new')}
-        style={({ pressed }) => [styles.fab, pressed && styles.fabPressed]}
+        style={({ pressed }) => [
+          styles.fab,
+          pressed && !isReadOnly && styles.fabPressed,
+          isReadOnly && { opacity: 0.42 },
+        ]}
+        accessibilityState={{ disabled: isReadOnly }}
       >
         <Plus size={18} color={colors.textOnDark} strokeWidth={2.5} />
         <Text style={styles.fabLabel}>{locale === 'pt-BR' ? 'Nova OS' : 'New Order'}</Text>

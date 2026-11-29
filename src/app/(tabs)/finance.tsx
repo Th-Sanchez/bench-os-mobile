@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { type ComponentRef, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -16,6 +16,7 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
+  BarChart3,
   Building2,
   CheckCircle2,
   ChevronLeft,
@@ -27,6 +28,7 @@ import {
   Lock,
   Minus,
   Plus,
+  Receipt,
   TrendingUp,
   Wallet,
   X,
@@ -38,8 +40,8 @@ import { PayTransactionModal } from '@/components/finance/PayTransactionModal';
 import { SuppliersModal } from '@/components/finance/SuppliersModal';
 import { TransactionFormModal } from '@/components/finance/TransactionFormModal';
 import { Button } from '@/components/ui/Button';
+import { useSubscriptionAccess } from '@/hooks/useSubscriptionAccess';
 import { useI18n } from '@/i18n/I18nProvider';
-import { formatTransactionDescription } from '@/utils/transactionDescription';
 import { colors, fonts, radius, spacing } from '@/theme/tokens';
 import type {
   FinancialTransactionResponse,
@@ -50,6 +52,10 @@ import {
   shareMonthlyFinanceCsv,
   shareMonthlyFinancePdf,
 } from '@/utils/financeExport';
+import { formatTransactionDescription } from '@/utils/transactionDescription';
+
+type FinanceTab = 'overview' | 'transactions' | 'payables' | 'indicators';
+type TxTypeFilter = 'ALL' | 'INCOME' | 'EXPENSE';
 
 const MONTH_LABELS_PT = [
   'Jan',
@@ -132,10 +138,18 @@ function toLocalIsoDate(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
+function formatHoursMetric(hours: number | null | undefined): string {
+  if (hours == null) return '—';
+  if (hours < 24) return `${Number(hours).toFixed(1)}h`;
+  return `${(hours / 24).toFixed(1)}d`;
+}
+
 export default function FinanceDashboardScreen() {
   const { session, isOwner } = useAuth();
+  const { isReadOnly } = useSubscriptionAccess();
   const { locale, t, formatCurrency, formatShortDate } = useI18n();
   const insets = useSafeAreaInsets();
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
 
   const initialDate = useMemo(() => new Date(), []);
   const todayIso = useMemo(() => toLocalIsoDate(initialDate), [initialDate]);
@@ -143,9 +157,11 @@ export default function FinanceDashboardScreen() {
     () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Sao_Paulo',
     []
   );
+
+  const [activeTab, setActiveTab] = useState<FinanceTab>('overview');
+  const [txTypeFilter, setTxTypeFilter] = useState<TxTypeFilter>('ALL');
   const [selectedYear, setSelectedYear] = useState(initialDate.getFullYear());
   const [selectedMonth, setSelectedMonth] = useState(initialDate.getMonth());
-  const [showAllTransactions, setShowAllTransactions] = useState(false);
 
   const [entryModalOpen, setEntryModalOpen] = useState(false);
   const [suppliersModalOpen, setSuppliersModalOpen] = useState(false);
@@ -153,6 +169,11 @@ export default function FinanceDashboardScreen() {
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [exportingFormat, setExportingFormat] = useState<'pdf' | 'csv' | null>(null);
   const [payingTx, setPayingTx] = useState<FinancialTransactionResponse | null>(null);
+
+  const selectTab = (nextTab: FinanceTab) => {
+    setActiveTab(nextTab);
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
+  };
 
   const { from, to } = useMemo(
     () => getMonthBounds(selectedYear, selectedMonth),
@@ -178,7 +199,7 @@ export default function FinanceDashboardScreen() {
         type: 'EXPENSE',
         status: 'PENDING',
         page: 0,
-        size: 20,
+        size: 50,
       }),
     enabled: isOwner,
   });
@@ -254,6 +275,38 @@ export default function FinanceDashboardScreen() {
     }
   };
 
+  const transactions = useMemo(
+    () => transactionsQuery.data?.content ?? [],
+    [transactionsQuery.data]
+  );
+
+  const sortedPendingPayables = useMemo(() => {
+    const list = pendingPayablesQuery.data?.content ?? [];
+    return [...list].sort((a, b) => {
+      const aOverdue = isPastDue(a.dueDate) ? 0 : 1;
+      const bOverdue = isPastDue(b.dueDate) ? 0 : 1;
+      if (aOverdue !== bOverdue) return aOverdue - bOverdue;
+      const aDue = a.dueDate ?? '9999-12-31';
+      const bDue = b.dueDate ?? '9999-12-31';
+      return aDue.localeCompare(bDue);
+    });
+  }, [pendingPayablesQuery.data]);
+
+  const txCounts = useMemo(() => {
+    let income = 0;
+    let expense = 0;
+    for (const tx of transactions) {
+      if (tx.type === 'INCOME') income += 1;
+      else expense += 1;
+    }
+    return { ALL: transactions.length, INCOME: income, EXPENSE: expense };
+  }, [transactions]);
+
+  const filteredTransactions = useMemo(() => {
+    if (txTypeFilter === 'ALL') return transactions;
+    return transactions.filter((tx) => tx.type === txTypeFilter);
+  }, [transactions, txTypeFilter]);
+
   // Defense-in-depth RBAC guard (tab is already hidden for non-OWNER roles)
   if (!isOwner) {
     return (
@@ -282,9 +335,7 @@ export default function FinanceDashboardScreen() {
   const summary = summaryQuery.data;
   const dailyClosing = dailyClosingQuery.data;
   const profitability = profitabilityQuery.data;
-  const transactions = transactionsQuery.data?.content ?? [];
-  const pendingPayables = pendingPayablesQuery.data?.content ?? [];
-  const visibleTransactions = showAllTransactions ? transactions : transactions.slice(0, 6);
+  const analytics = analyticsQuery.data;
 
   const isLoading = summaryQuery.isLoading && !summary;
   const isRefreshing =
@@ -292,7 +343,8 @@ export default function FinanceDashboardScreen() {
     transactionsQuery.isRefetching ||
     pendingPayablesQuery.isRefetching ||
     dailyClosingQuery.isRefetching ||
-    profitabilityQuery.isRefetching;
+    profitabilityQuery.isRefetching ||
+    analyticsQuery.isRefetching;
 
   const totalIncomePaid = summary?.totalIncomePaid ?? 0;
   const totalExpensePaid = summary?.totalExpensePaid ?? 0;
@@ -312,7 +364,105 @@ export default function FinanceDashboardScreen() {
     (dailyClosing?.incomeCount ?? 0) + (dailyClosing?.expenseCount ?? 0);
 
   const hasOverdue = totalOverduePayables > 0;
-  const hasPending = totalPendingPayables > 0 || pendingPayables.length > 0;
+  const pendingCount = sortedPendingPayables.length;
+  const hasPending = totalPendingPayables > 0 || pendingCount > 0;
+
+  const tabs: { key: FinanceTab; label: string; badge?: number; badgeDanger?: boolean }[] = [
+    { key: 'overview', label: locale === 'pt-BR' ? 'Resumo' : 'Summary' },
+    { key: 'transactions', label: locale === 'pt-BR' ? 'Lançamentos' : 'Entries' },
+    {
+      key: 'payables',
+      label: locale === 'pt-BR' ? 'A Pagar' : 'Payables',
+      badge: pendingCount > 0 ? pendingCount : undefined,
+      badgeDanger: hasOverdue,
+    },
+    { key: 'indicators', label: locale === 'pt-BR' ? 'Indicadores' : 'Metrics' },
+  ];
+
+  const renderTransactionRow = (tx: FinancialTransactionResponse, index: number) => {
+    const isIncome = tx.type === 'INCOME';
+    const isPending = tx.status === 'PENDING';
+    const overdue = isPending && isPastDue(tx.dueDate);
+
+    const subtitle = isPending
+      ? tx.dueDate
+        ? locale === 'pt-BR'
+          ? `${overdue ? 'Venceu' : 'Vence'} ${formatShortDate(tx.dueDate)} · Pendente`
+          : `Due ${formatShortDate(tx.dueDate)} · Pending`
+        : locale === 'pt-BR'
+          ? 'Pendente'
+          : 'Pending'
+      : `${formatTxTimestamp(tx.paidAt ?? tx.createdAt, locale)} · ${
+          t.paymentMethod[tx.paymentMethod]
+        }`;
+
+    return (
+      <Pressable
+        key={tx.id}
+        disabled={!isPending}
+        onPress={() => {
+          if (isPending) setPayingTx(tx);
+        }}
+        style={({ pressed }) => [
+          styles.txRow,
+          index > 0 && styles.txRowDivider,
+          pressed && isPending && styles.txRowPressed,
+        ]}
+      >
+        <View style={styles.txLeft}>
+          <View
+            style={[
+              styles.txIconBox,
+              isPending
+                ? styles.txIconBoxPending
+                : isIncome
+                  ? styles.txIconBoxIncome
+                  : styles.txIconBoxExpense,
+            ]}
+          >
+            {isPending ? (
+              <Clock size={14} color={colors.warning} strokeWidth={2.2} />
+            ) : isIncome ? (
+              <Plus size={14} color={colors.success} strokeWidth={2.5} />
+            ) : (
+              <Minus size={14} color={colors.danger} strokeWidth={2.5} />
+            )}
+          </View>
+
+          <View style={styles.txCopy}>
+            <Text style={styles.txTitle} numberOfLines={1}>
+              {tx.supplierName
+                ? `${tx.supplierName} · ${formatTransactionDescription(tx.description, locale)}`
+                : formatTransactionDescription(tx.description, locale)}
+            </Text>
+            <Text
+              style={[
+                styles.txSubtitle,
+                isPending &&
+                  (overdue ? styles.txSubtitleOverdue : styles.txSubtitlePending),
+              ]}
+              numberOfLines={1}
+            >
+              {subtitle}
+            </Text>
+          </View>
+        </View>
+
+        <Text
+          style={[
+            styles.txAmount,
+            isPending
+              ? styles.txAmountPending
+              : isIncome
+                ? styles.txAmountIncome
+                : styles.txAmountExpense,
+          ]}
+        >
+          {isIncome ? '+' : '-'} {formatCurrency(tx.amount)}
+        </Text>
+      </Pressable>
+    );
+  };
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
@@ -369,6 +519,43 @@ export default function FinanceDashboardScreen() {
         </View>
       </View>
 
+      {/* Pinned Segmented Navigation Bar */}
+      <View style={styles.segmentedBarWrap}>
+        <View style={styles.segmentedBar}>
+          {tabs.map((tab) => {
+            const active = activeTab === tab.key;
+            return (
+              <Pressable
+                key={tab.key}
+                onPress={() => selectTab(tab.key)}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: active }}
+                style={[styles.segmentedTab, active && styles.segmentedTabActive]}
+              >
+                <Text
+                  style={[styles.segmentedTabText, active && styles.segmentedTabTextActive]}
+                  numberOfLines={1}
+                >
+                  {tab.label}
+                </Text>
+                {tab.badge != null ? (
+                  <View
+                    style={[
+                      styles.tabBadge,
+                      tab.badgeDanger ? styles.tabBadgeDanger : styles.tabBadgeWarn,
+                    ]}
+                  >
+                    <Text style={styles.tabBadgeText}>
+                      {tab.badge > 99 ? '99+' : tab.badge}
+                    </Text>
+                  </View>
+                ) : null}
+              </Pressable>
+            );
+          })}
+        </View>
+      </View>
+
       {isLoading ? (
         <View style={styles.centerState}>
           <ActivityIndicator size="large" color={colors.brandPrimary} />
@@ -397,6 +584,7 @@ export default function FinanceDashboardScreen() {
         </View>
       ) : (
         <ScrollView
+          ref={scrollRef}
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
           refreshControl={
@@ -408,195 +596,398 @@ export default function FinanceDashboardScreen() {
             />
           }
         >
-          {/* Hero Balance Card */}
-          <View style={styles.heroCard}>
-            <View style={styles.heroTopRow}>
-              <Text style={styles.heroOverline}>
-                {locale === 'pt-BR' ? 'SALDO LÍQUIDO DO MÊS' : 'MONTHLY NET BALANCE'}
-              </Text>
-              <View style={styles.updatedBadge}>
-                <Text style={styles.updatedBadgeText}>
-                  {isRefreshing
-                    ? locale === 'pt-BR'
-                      ? 'Atualizando'
-                      : 'Syncing'
-                    : locale === 'pt-BR'
-                      ? 'Atualizado'
-                      : 'Updated'}
-                </Text>
-              </View>
-            </View>
-
-            <Text
-              style={[
-                styles.heroBalance,
-                netBalance < 0 && styles.heroBalanceNegative,
-              ]}
-            >
-              {netBalance < 0
-                ? `- ${formatCurrency(Math.abs(netBalance))}`
-                : formatCurrency(netBalance)}
-            </Text>
-
-            <View style={styles.pillsRow}>
-              <View style={styles.incomePill}>
-                <View style={styles.pillLabelRow}>
-                  <ArrowUp size={13} color={colors.successDark} strokeWidth={2.4} />
-                  <Text style={styles.incomePillLabel}>
-                    {locale === 'pt-BR' ? 'Entradas' : 'Income'}
+          {/* ==================== TAB 1: RESUMO ==================== */}
+          {activeTab === 'overview' ? (
+            <>
+              {/* Hero Balance Card */}
+              <View style={styles.heroCard}>
+                <View style={styles.heroTopRow}>
+                  <Text style={styles.heroOverline}>
+                    {locale === 'pt-BR' ? 'SALDO LÍQUIDO DO MÊS' : 'MONTHLY NET BALANCE'}
                   </Text>
-                </View>
-                <Text style={styles.incomePillValue} numberOfLines={1}>
-                  + {formatCurrency(totalIncomePaid)}
-                </Text>
-              </View>
-
-              <View style={styles.expensePill}>
-                <View style={styles.pillLabelRow}>
-                  <ArrowDown size={13} color={colors.dangerDark} strokeWidth={2.4} />
-                  <Text style={styles.expensePillLabel}>
-                    {locale === 'pt-BR' ? 'Despesas' : 'Expenses'}
-                  </Text>
-                </View>
-                <Text style={styles.expensePillValue} numberOfLines={1}>
-                  - {formatCurrency(totalExpensePaid)}
-                </Text>
-              </View>
-            </View>
-          </View>
-
-          {/* Daily Cash Closing Card ('Caixa de Hoje') */}
-          <Pressable
-            onPress={() => setDailyClosingModalOpen(true)}
-            style={({ pressed }) => [styles.todayCard, pressed && styles.todayCardPressed]}
-            accessibilityRole="button"
-            accessibilityLabel={locale === 'pt-BR' ? 'Abrir fechamento de caixa de hoje' : 'Open daily cash closing'}
-          >
-            <View style={styles.todayHeaderRow}>
-              <View style={styles.todayTitleGroup}>
-                <View style={styles.todayIconBox}>
-                  <Wallet size={15} color={colors.brandPrimary} strokeWidth={2.2} />
-                </View>
-                <View>
-                  <Text style={styles.todayOverline}>
-                    {locale === 'pt-BR' ? 'CAIXA DE HOJE' : "TODAY'S CASH"}
-                  </Text>
-                  <Text style={styles.todaySubmeta}>
-                    {dailyClosingQuery.isLoading && !dailyClosing
-                      ? locale === 'pt-BR'
-                        ? 'Carregando movimentações...'
-                        : 'Loading movements...'
-                      : todayMovementsCount === 0
+                  <View style={styles.updatedBadge}>
+                    <Text style={styles.updatedBadgeText}>
+                      {isRefreshing
                         ? locale === 'pt-BR'
-                          ? 'Nenhuma movimentação paga hoje'
-                          : 'No paid movements today'
-                        : locale === 'pt-BR'
-                          ? `${todayMovementsCount} movimentaç${todayMovementsCount === 1 ? 'ão paga' : 'ões pagas'}`
-                          : `${todayMovementsCount} paid movement${todayMovementsCount === 1 ? '' : 's'}`}
-                  </Text>
+                          ? 'Atualizando'
+                          : 'Syncing'
+                        : monthLabel}
+                    </Text>
+                  </View>
                 </View>
-              </View>
 
-              <View style={styles.todayCtaBadge}>
-                <Text style={styles.todayCtaText}>
-                  {locale === 'pt-BR' ? 'Fechar dia' : 'Close day'}
-                </Text>
-                <ChevronRight size={13} color={colors.brandPrimary} strokeWidth={2.4} />
-              </View>
-            </View>
-
-            <View style={styles.todayBalanceRow}>
-              <Text
-                style={[
-                  styles.todayBalanceValue,
-                  todayNetCashFlow < 0 && styles.heroBalanceNegative,
-                ]}
-              >
-                {todayNetCashFlow < 0
-                  ? `- ${formatCurrency(Math.abs(todayNetCashFlow))}`
-                  : formatCurrency(todayNetCashFlow)}
-              </Text>
-              <Text style={styles.todayBalanceCaption}>
-                {locale === 'pt-BR' ? 'Saldo líquido do dia' : 'Net cash today'}
-              </Text>
-            </View>
-
-            <View style={styles.todayBreakdownRow}>
-              <View style={styles.todayMiniPill}>
-                <Text style={styles.todayMiniLabel}>PIX</Text>
-                <Text style={styles.todayMiniValue} numberOfLines={1}>
-                  {formatCurrency(todayPixIn)}
-                </Text>
-              </View>
-              <View style={styles.todayMiniPill}>
-                <Text style={styles.todayMiniLabel}>
-                  {locale === 'pt-BR' ? 'Gaveta' : 'Cash'}
-                </Text>
                 <Text
                   style={[
-                    styles.todayMiniValue,
-                    todayCashDrawerNet < 0 && styles.heroBalanceNegative,
+                    styles.heroBalance,
+                    netBalance < 0 && styles.heroBalanceNegative,
                   ]}
-                  numberOfLines={1}
                 >
-                  {todayCashDrawerNet < 0
-                    ? `-${formatCurrency(Math.abs(todayCashDrawerNet))}`
-                    : formatCurrency(todayCashDrawerNet)}
+                  {netBalance < 0
+                    ? `- ${formatCurrency(Math.abs(netBalance))}`
+                    : formatCurrency(netBalance)}
                 </Text>
-              </View>
-              <View style={styles.todayMiniPill}>
-                <Text style={styles.todayMiniLabel}>
-                  {locale === 'pt-BR' ? 'Cartões' : 'Cards'}
-                </Text>
-                <Text style={styles.todayMiniValue} numberOfLines={1}>
-                  {formatCurrency(todayCardsIn)}
-                </Text>
-              </View>
-            </View>
-          </Pressable>
 
-          {/* Real Repair Margin Card ('Margem Real dos Reparos') */}
-          {profitability && profitability.deliveredItemsCount > 0 ? (
-            <View style={styles.todayCard}>
-              <View style={styles.todayHeaderRow}>
-                <View style={styles.todayTitleGroup}>
-                  <View
-                    style={[
-                      styles.todayIconBox,
-                      {
-                        backgroundColor:
-                          profitability.estimatedNetProfit < 0
-                            ? colors.dangerSoft
-                            : colors.successSoft,
-                      },
-                    ]}
-                  >
-                    <TrendingUp
-                      size={15}
-                      color={
-                        profitability.estimatedNetProfit < 0
-                          ? colors.dangerDark
-                          : colors.successDark
-                      }
-                      strokeWidth={2.2}
-                    />
-                  </View>
-                  <View>
-                    <Text style={styles.todayOverline}>
-                      {locale === 'pt-BR' ? 'MARGEM REAL DOS REPAROS' : 'REAL REPAIR MARGIN'}
+                <View style={styles.pillsRow}>
+                  <View style={styles.incomePill}>
+                    <View style={styles.pillLabelRow}>
+                      <ArrowUp size={13} color={colors.successDark} strokeWidth={2.4} />
+                      <Text style={styles.incomePillLabel}>
+                        {locale === 'pt-BR' ? 'Entradas' : 'Income'}
+                      </Text>
+                    </View>
+                    <Text style={styles.incomePillValue} numberOfLines={1}>
+                      + {formatCurrency(totalIncomePaid)}
                     </Text>
-                    <Text style={styles.todaySubmeta}>
-                      {locale === 'pt-BR'
-                        ? `${profitability.deliveredItemsCount} entregue(s) em ${monthLabel}`
-                        : `${profitability.deliveredItemsCount} delivered in ${monthLabel}`}
+                  </View>
+
+                  <View style={styles.expensePill}>
+                    <View style={styles.pillLabelRow}>
+                      <ArrowDown size={13} color={colors.dangerDark} strokeWidth={2.4} />
+                      <Text style={styles.expensePillLabel}>
+                        {locale === 'pt-BR' ? 'Despesas' : 'Expenses'}
+                      </Text>
+                    </View>
+                    <Text style={styles.expensePillValue} numberOfLines={1}>
+                      - {formatCurrency(totalExpensePaid)}
                     </Text>
                   </View>
                 </View>
+              </View>
 
+              {/* Compact Payables Callout (only when pending/overdue) */}
+              {hasPending ? (
+                <Pressable
+                  onPress={() => selectTab('payables')}
+                  style={({ pressed }) => [
+                    styles.payableAlertBanner,
+                    hasOverdue ? styles.payableAlertDanger : styles.payableAlertWarn,
+                    pressed && { opacity: 0.85 },
+                  ]}
+                >
+                  <View style={styles.payableAlertLeft}>
+                    <AlertTriangle
+                      size={16}
+                      color={hasOverdue ? colors.dangerDark : colors.warningDark}
+                      strokeWidth={2.2}
+                    />
+                    <View style={styles.payableAlertCopy}>
+                      <Text
+                        style={[
+                          styles.payableAlertTitle,
+                          hasOverdue
+                            ? styles.payableAlertTitleDanger
+                            : styles.payableAlertTitleWarn,
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {hasOverdue
+                          ? locale === 'pt-BR'
+                            ? `${formatCurrency(totalOverduePayables)} em contas vencidas`
+                            : `${formatCurrency(totalOverduePayables)} overdue payables`
+                          : locale === 'pt-BR'
+                            ? `${formatCurrency(totalPendingPayables)} a pagar em fornecedores`
+                            : `${formatCurrency(totalPendingPayables)} pending payables`}
+                      </Text>
+                      <Text style={styles.payableAlertSub} numberOfLines={1}>
+                        {locale === 'pt-BR'
+                          ? `${pendingCount} ${pendingCount === 1 ? 'conta pendente' : 'contas pendentes'} · Toque para quitar`
+                          : `${pendingCount} pending bill(s) · Tap to settle`}
+                      </Text>
+                    </View>
+                  </View>
+                  <ChevronRight
+                    size={16}
+                    color={hasOverdue ? colors.dangerDark : colors.warningDark}
+                  />
+                </Pressable>
+              ) : null}
+
+              {/* Daily Cash Closing Card ('Caixa de Hoje') */}
+              <Pressable
+                onPress={() => setDailyClosingModalOpen(true)}
+                style={({ pressed }) => [styles.todayCard, pressed && styles.todayCardPressed]}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  locale === 'pt-BR' ? 'Abrir fechamento de caixa de hoje' : 'Open daily cash closing'
+                }
+              >
+                <View style={styles.todayHeaderRow}>
+                  <View style={styles.todayTitleGroup}>
+                    <View style={styles.todayIconBox}>
+                      <Wallet size={15} color={colors.brandPrimary} strokeWidth={2.2} />
+                    </View>
+                    <View>
+                      <Text style={styles.todayOverline}>
+                        {locale === 'pt-BR' ? 'CAIXA DE HOJE' : "TODAY'S CASH"}
+                      </Text>
+                      <Text style={styles.todaySubmeta}>
+                        {dailyClosingQuery.isLoading && !dailyClosing
+                          ? locale === 'pt-BR'
+                            ? 'Carregando movimentações...'
+                            : 'Loading movements...'
+                          : todayMovementsCount === 0
+                            ? locale === 'pt-BR'
+                              ? 'Nenhuma movimentação paga hoje'
+                              : 'No paid movements today'
+                            : locale === 'pt-BR'
+                              ? `${todayMovementsCount} movimentaç${todayMovementsCount === 1 ? 'ão paga' : 'ões pagas'}`
+                              : `${todayMovementsCount} paid movement${todayMovementsCount === 1 ? '' : 's'}`}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View style={styles.todayCtaBadge}>
+                    <Text style={styles.todayCtaText}>
+                      {locale === 'pt-BR' ? 'Fechar dia' : 'Close day'}
+                    </Text>
+                    <ChevronRight size={13} color={colors.brandPrimary} strokeWidth={2.4} />
+                  </View>
+                </View>
+
+                <View style={styles.todayBalanceRow}>
+                  <Text
+                    style={[
+                      styles.todayBalanceValue,
+                      todayNetCashFlow < 0 && styles.heroBalanceNegative,
+                    ]}
+                  >
+                    {todayNetCashFlow < 0
+                      ? `- ${formatCurrency(Math.abs(todayNetCashFlow))}`
+                      : formatCurrency(todayNetCashFlow)}
+                  </Text>
+                  <Text style={styles.todayBalanceCaption}>
+                    {locale === 'pt-BR' ? 'Saldo líquido do dia' : 'Net cash today'}
+                  </Text>
+                </View>
+
+                <View style={styles.todayBreakdownRow}>
+                  <View style={styles.todayMiniPill}>
+                    <Text style={styles.todayMiniLabel}>PIX</Text>
+                    <Text style={styles.todayMiniValue} numberOfLines={1}>
+                      {formatCurrency(todayPixIn)}
+                    </Text>
+                  </View>
+                  <View style={styles.todayMiniPill}>
+                    <Text style={styles.todayMiniLabel}>
+                      {locale === 'pt-BR' ? 'Gaveta' : 'Cash'}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.todayMiniValue,
+                        todayCashDrawerNet < 0 && styles.heroBalanceNegative,
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {todayCashDrawerNet < 0
+                        ? `-${formatCurrency(Math.abs(todayCashDrawerNet))}`
+                        : formatCurrency(todayCashDrawerNet)}
+                    </Text>
+                  </View>
+                  <View style={styles.todayMiniPill}>
+                    <Text style={styles.todayMiniLabel}>
+                      {locale === 'pt-BR' ? 'Cartões' : 'Cards'}
+                    </Text>
+                    <Text style={styles.todayMiniValue} numberOfLines={1}>
+                      {formatCurrency(todayCardsIn)}
+                    </Text>
+                  </View>
+                </View>
+              </Pressable>
+
+              {/* Income by Payment Method Card */}
+              <View style={styles.card}>
+                <View style={styles.cardTitleRow}>
+                  <Text style={styles.cardTitle}>
+                    {locale === 'pt-BR'
+                      ? 'Receitas por forma de pagamento'
+                      : 'Income by payment method'}
+                  </Text>
+                  <Text style={styles.cardTitleMeta}>
+                    {formatCurrency(totalIncomePaid)}
+                  </Text>
+                </View>
+
+                <View style={styles.barsList}>
+                  {PAYMENT_BAR_CONFIG.map(({ method, color }) => {
+                    const amount = Number(summary?.incomeByPaymentMethod?.[method] ?? 0);
+                    const pct =
+                      totalIncomePaid > 0 ? Math.round((amount / totalIncomePaid) * 100) : 0;
+                    const widthPct =
+                      totalIncomePaid > 0
+                        ? Math.min(
+                            100,
+                            Math.max(amount > 0 ? 4 : 0, (amount / totalIncomePaid) * 100)
+                          )
+                        : 0;
+
+                    return (
+                      <View key={method} style={styles.barItem}>
+                        <View style={styles.barHeaderRow}>
+                          <View style={styles.barLabelLeft}>
+                            <View style={[styles.barDot, { backgroundColor: color }]} />
+                            <Text style={styles.barMethodName}>{t.orderPaymentMethod[method]}</Text>
+                          </View>
+                          <View style={styles.barValueRight}>
+                            <Text style={styles.barAmount}>{formatCurrency(amount)}</Text>
+                            <Text style={styles.barPercent}> ({pct}%)</Text>
+                          </View>
+                        </View>
+                        <View style={styles.barTrack}>
+                          <View
+                            style={[
+                              styles.barFill,
+                              { width: `${widthPct}%`, backgroundColor: color },
+                            ]}
+                          />
+                        </View>
+                      </View>
+                    );
+                  })}
+                </View>
+              </View>
+
+              {/* Compact Recent Preview (4 items + jump to Lançamentos) */}
+              <View style={styles.recentSection}>
+                <View style={styles.recentHeader}>
+                  <Text style={styles.recentOverline}>
+                    {locale === 'pt-BR' ? 'ÚLTIMOS LANÇAMENTOS' : 'RECENT ENTRIES'}
+                  </Text>
+                  {transactions.length > 0 ? (
+                    <Pressable onPress={() => selectTab('transactions')} hitSlop={8}>
+                      <Text style={styles.viewAllLink}>
+                        {locale === 'pt-BR'
+                          ? `Ver todos (${transactions.length})`
+                          : `View all (${transactions.length})`}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+
+                <View style={styles.txCard}>
+                  {transactions.length === 0 ? (
+                    <View style={styles.emptyTxBox}>
+                      <Text style={styles.emptyTxText}>
+                        {locale === 'pt-BR'
+                          ? 'Nenhuma movimentação registrada neste mês.'
+                          : 'No transactions recorded for this month.'}
+                      </Text>
+                    </View>
+                  ) : (
+                    transactions.slice(0, 4).map(renderTransactionRow)
+                  )}
+                </View>
+              </View>
+            </>
+          ) : null}
+
+          {/* ==================== TAB 2: LANÇAMENTOS ==================== */}
+          {activeTab === 'transactions' ? (
+            <>
+              {/* Compact Month Totals Strip */}
+              <View style={styles.compactKpiRow}>
+                <View style={styles.compactKpiTile}>
+                  <Text style={styles.compactKpiLabel}>
+                    {locale === 'pt-BR' ? 'ENTRADAS' : 'INCOME'}
+                  </Text>
+                  <Text style={[styles.compactKpiValue, { color: colors.successDark }]} numberOfLines={1}>
+                    + {formatCurrency(totalIncomePaid)}
+                  </Text>
+                </View>
+                <View style={styles.compactKpiTile}>
+                  <Text style={styles.compactKpiLabel}>
+                    {locale === 'pt-BR' ? 'DESPESAS' : 'EXPENSES'}
+                  </Text>
+                  <Text style={[styles.compactKpiValue, { color: colors.dangerDark }]} numberOfLines={1}>
+                    - {formatCurrency(totalExpensePaid)}
+                  </Text>
+                </View>
+              </View>
+
+              {/* Type Filter Chips */}
+              <View style={styles.filterChipsRow}>
+                {(
+                  [
+                    { key: 'ALL', label: `${t.common.all} (${txCounts.ALL})` },
+                    {
+                      key: 'INCOME',
+                      label: `${locale === 'pt-BR' ? 'Entradas' : 'Income'} (${txCounts.INCOME})`,
+                    },
+                    {
+                      key: 'EXPENSE',
+                      label: `${locale === 'pt-BR' ? 'Despesas' : 'Expenses'} (${txCounts.EXPENSE})`,
+                    },
+                  ] as { key: TxTypeFilter; label: string }[]
+                ).map((chip) => {
+                  const active = txTypeFilter === chip.key;
+                  return (
+                    <Pressable
+                      key={chip.key}
+                      onPress={() => setTxTypeFilter(chip.key)}
+                      style={[styles.filterChip, active && styles.filterChipActive]}
+                    >
+                      <Text
+                        style={[styles.filterChipText, active && styles.filterChipTextActive]}
+                      >
+                        {chip.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              {/* Full Transactions List */}
+              <View style={styles.txCard}>
+                {filteredTransactions.length === 0 ? (
+                  <View style={styles.emptyPanelBox}>
+                    <View style={styles.emptyIconCircle}>
+                      <Receipt size={22} color={colors.brandPrimary} />
+                    </View>
+                    <Text style={styles.emptyPanelTitle}>
+                      {locale === 'pt-BR'
+                        ? 'Nenhum lançamento encontrado'
+                        : 'No entries found'}
+                    </Text>
+                    <Text style={styles.emptyPanelSub}>
+                      {locale === 'pt-BR'
+                        ? `Sem movimentações neste filtro para ${monthLabel}.`
+                        : `No matching movements for ${monthLabel}.`}
+                    </Text>
+                    {!isReadOnly ? (
+                      <View style={{ marginTop: 6 }}>
+                        <Button
+                          label={locale === 'pt-BR' ? 'Novo lançamento' : 'New entry'}
+                          variant="secondary"
+                          fullWidth={false}
+                          icon={<Plus size={15} color={colors.brandPrimary} />}
+                          onPress={() => setEntryModalOpen(true)}
+                        />
+                      </View>
+                    ) : null}
+                  </View>
+                ) : (
+                  filteredTransactions.map(renderTransactionRow)
+                )}
+              </View>
+            </>
+          ) : null}
+
+          {/* ==================== TAB 3: A PAGAR ==================== */}
+          {activeTab === 'payables' ? (
+            <>
+              {/* Payables Summary Row */}
+              <View style={styles.compactKpiRow}>
+                <View style={styles.compactKpiTile}>
+                  <Text style={styles.compactKpiLabel}>
+                    {locale === 'pt-BR' ? 'TOTAL A PAGAR' : 'TOTAL PENDING'}
+                  </Text>
+                  <Text style={styles.compactKpiValue} numberOfLines={1}>
+                    {formatCurrency(totalPendingPayables)}
+                  </Text>
+                </View>
                 <View
                   style={[
-                    styles.updatedBadge,
-                    profitability.estimatedNetProfit < 0 && {
+                    styles.compactKpiTile,
+                    hasOverdue && {
                       backgroundColor: colors.dangerSoft,
                       borderColor: colors.dangerBorder,
                     },
@@ -604,455 +995,457 @@ export default function FinanceDashboardScreen() {
                 >
                   <Text
                     style={[
-                      styles.updatedBadgeText,
-                      profitability.estimatedNetProfit < 0 && { color: colors.dangerDark },
+                      styles.compactKpiLabel,
+                      hasOverdue && { color: colors.dangerDark },
                     ]}
                   >
-                    {Number(profitability.profitMarginPercent).toFixed(1)}%
-                  </Text>
-                </View>
-              </View>
-
-              <View style={styles.todayBalanceRow}>
-                <Text
-                  style={[
-                    styles.todayBalanceValue,
-                    profitability.estimatedNetProfit < 0 && styles.heroBalanceNegative,
-                  ]}
-                >
-                  {profitability.estimatedNetProfit < 0
-                    ? `- ${formatCurrency(Math.abs(profitability.estimatedNetProfit))}`
-                    : formatCurrency(profitability.estimatedNetProfit)}
-                </Text>
-                <Text style={styles.todayBalanceCaption}>
-                  {locale === 'pt-BR' ? 'Lucro líquido estimado' : 'Estimated net profit'}
-                </Text>
-              </View>
-
-              <View style={styles.todayBreakdownRow}>
-                <View style={styles.todayMiniPill}>
-                  <Text style={styles.todayMiniLabel}>
-                    {locale === 'pt-BR' ? 'Faturado OS' : 'Repairs rev.'}
-                  </Text>
-                  <Text style={styles.todayMiniValue} numberOfLines={1}>
-                    {formatCurrency(profitability.totalRevenue)}
-                  </Text>
-                </View>
-                <View style={styles.todayMiniPill}>
-                  <Text style={styles.todayMiniLabel}>
-                    {locale === 'pt-BR' ? 'Custo peças' : 'Parts cost'}
-                  </Text>
-                  <Text style={[styles.todayMiniValue, { color: colors.dangerDark }]} numberOfLines={1}>
-                    - {formatCurrency(profitability.totalPartsCostActual)}
-                  </Text>
-                </View>
-              </View>
-            </View>
-          ) : null}
-
-          {/* Actionable Workshop Indicators Card ('Indicadores da Oficina') */}
-          {analyticsQuery.data ? (
-            <View style={styles.todayCard}>
-              <View style={styles.todayHeaderRow}>
-                <View style={styles.todayTitleGroup}>
-                  <View style={[styles.todayIconBox, { backgroundColor: colors.infoSoft }]}>
-                    <Clock size={15} color={colors.brandPrimary} strokeWidth={2.2} />
-                  </View>
-                  <View>
-                    <Text style={styles.todayOverline}>
-                      {locale === 'pt-BR' ? 'INDICADORES DA OFICINA' : 'WORKSHOP INDICATORS'}
-                    </Text>
-                    <Text style={styles.todaySubmeta}>
-                      {locale === 'pt-BR'
-                        ? `Aprovação, SLA, ticket e garantia · ${monthLabel}`
-                        : `Approval, SLA, ticket & warranty · ${monthLabel}`}
-                    </Text>
-                  </View>
-                </View>
-              </View>
-
-              <View style={styles.todayBreakdownRow}>
-                <View style={styles.todayMiniPill}>
-                  <Text style={styles.todayMiniLabel}>
-                    {locale === 'pt-BR' ? 'Aprovação' : 'Approval'}
-                  </Text>
-                  <Text style={[styles.todayMiniValue, { color: colors.successDark }]} numberOfLines={1}>
-                    {analyticsQuery.data.quoteApprovalRatePercent != null
-                      ? `${Number(analyticsQuery.data.quoteApprovalRatePercent).toFixed(0)}%`
-                      : '—'}
-                  </Text>
-                </View>
-                <View style={styles.todayMiniPill}>
-                  <Text style={styles.todayMiniLabel}>
-                    {locale === 'pt-BR' ? 'Ticket médio' : 'Avg. ticket'}
-                  </Text>
-                  <Text style={styles.todayMiniValue} numberOfLines={1}>
-                    {formatCurrency(analyticsQuery.data.averageTicket)}
-                  </Text>
-                </View>
-                <View style={styles.todayMiniPill}>
-                  <Text style={styles.todayMiniLabel}>
-                    {locale === 'pt-BR' ? 'Garantia' : 'Warranty'}
+                    {locale === 'pt-BR' ? 'VENCIDO' : 'OVERDUE'}
                   </Text>
                   <Text
                     style={[
-                      styles.todayMiniValue,
-                      analyticsQuery.data.warrantyReturnRatePercent > 10 && {
-                        color: colors.dangerDark,
-                      },
+                      styles.compactKpiValue,
+                      { color: hasOverdue ? colors.dangerDark : colors.successDark },
                     ]}
                     numberOfLines={1}
                   >
-                    {Number(analyticsQuery.data.warrantyReturnRatePercent).toFixed(1)}%
+                    {formatCurrency(totalOverduePayables)}
                   </Text>
                 </View>
               </View>
 
-              <View style={styles.todayBreakdownRow}>
-                <View style={styles.todayMiniPill}>
-                  <Text style={styles.todayMiniLabel}>
-                    {locale === 'pt-BR' ? 'SLA Orçamento' : 'SLA Quote'}
-                  </Text>
-                  <Text style={styles.todayMiniValue} numberOfLines={1}>
-                    {analyticsQuery.data.avgIntakeToQuoteHours != null
-                      ? analyticsQuery.data.avgIntakeToQuoteHours < 24
-                        ? `${Number(analyticsQuery.data.avgIntakeToQuoteHours).toFixed(1)}h`
-                        : `${(analyticsQuery.data.avgIntakeToQuoteHours / 24).toFixed(1)}d`
-                      : '—'}
-                  </Text>
-                </View>
-                <View style={styles.todayMiniPill}>
-                  <Text style={styles.todayMiniLabel}>
-                    {locale === 'pt-BR' ? 'SLA Reparo' : 'SLA Repair'}
-                  </Text>
-                  <Text style={styles.todayMiniValue} numberOfLines={1}>
-                    {analyticsQuery.data.avgApprovalToReadyHours != null
-                      ? analyticsQuery.data.avgApprovalToReadyHours < 24
-                        ? `${Number(analyticsQuery.data.avgApprovalToReadyHours).toFixed(1)}h`
-                        : `${(analyticsQuery.data.avgApprovalToReadyHours / 24).toFixed(1)}d`
-                      : '—'}
-                  </Text>
-                </View>
-                <View style={styles.todayMiniPill}>
-                  <Text style={styles.todayMiniLabel}>
-                    {locale === 'pt-BR' ? 'Em atraso' : 'Overdue'}
-                  </Text>
-                  <Text
-                    style={[
-                      styles.todayMiniValue,
-                      analyticsQuery.data.overdueActiveCount > 0 && { color: colors.dangerDark },
-                    ]}
-                    numberOfLines={1}
-                  >
-                    {analyticsQuery.data.overdueActiveCount}
-                  </Text>
-                </View>
-              </View>
-            </View>
-          ) : null}
-
-          {/* Supplier Store Credit Alert Card ('Contas a Pagar / Fiado') */}
-          {hasPending ? (
-            <View style={[styles.fiadoCard, hasOverdue && styles.fiadoCardOverdue]}>
-              <View style={[styles.fiadoHeader, !hasOverdue && styles.fiadoHeaderWarning]}>
-                <View style={styles.fiadoHeaderLeft}>
-                  <View
-                    style={[
-                      styles.fiadoIconCircle,
-                      !hasOverdue && styles.fiadoIconCircleWarning,
-                    ]}
-                  >
-                    <AlertTriangle
-                      size={12}
-                      color={hasOverdue ? colors.danger : colors.warning}
-                      strokeWidth={2.4}
-                    />
-                  </View>
-                  <Text
-                    style={[
-                      styles.fiadoTitle,
-                      !hasOverdue && styles.fiadoTitleWarning,
-                    ]}
-                  >
-                    {locale === 'pt-BR' ? 'Contas a Pagar (Fiado)' : 'Accounts Payable'}
-                  </Text>
-                </View>
-
-                <View
-                  style={[
-                    styles.overduePill,
-                    !hasOverdue && styles.onTrackPill,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.overduePillText,
-                      !hasOverdue && styles.onTrackPillText,
-                    ]}
-                  >
-                    {hasOverdue
-                      ? `${formatCurrency(totalOverduePayables)} ${
-                          locale === 'pt-BR' ? 'vencido' : 'overdue'
-                        }`
-                      : locale === 'pt-BR'
-                        ? 'A vencer'
-                        : 'Upcoming'}
-                  </Text>
-                </View>
-              </View>
-
-              <View style={styles.fiadoBody}>
-                <View style={styles.fiadoTotalRow}>
-                  <Text style={styles.fiadoTotalLabel}>
+              {/* Suppliers quick access */}
+              <Pressable
+                onPress={() => setSuppliersModalOpen(true)}
+                style={({ pressed }) => [
+                  styles.suppliersLinkRow,
+                  pressed && { backgroundColor: colors.bgSubtle },
+                ]}
+              >
+                <View style={styles.suppliersLinkLeft}>
+                  <Building2 size={16} color={colors.brandPrimary} strokeWidth={2.1} />
+                  <Text style={styles.suppliersLinkText}>
                     {locale === 'pt-BR'
-                      ? 'Total pendente em fornecedores:'
-                      : 'Total pending payables:'}
-                  </Text>
-                  <Text style={styles.fiadoTotalValue}>
-                    {formatCurrency(totalPendingPayables)}
+                      ? 'Gerenciar fornecedores cadastrados'
+                      : 'Manage registered suppliers'}
                   </Text>
                 </View>
+                <ChevronRight size={16} color={colors.textMuted} />
+              </Pressable>
 
-                {pendingPayables.slice(0, 3).map((tx) => {
-                  const overdue = isPastDue(tx.dueDate);
-                  return (
-                    <View key={tx.id} style={styles.payableRow}>
-                      <View style={styles.payableInfo}>
-                        <Text style={styles.payableTitle} numberOfLines={1}>
-                          {tx.supplierName
-                            ? `${tx.supplierName} · ${formatTransactionDescription(tx.description, locale)}`
-                            : formatTransactionDescription(tx.description, locale)}
-                        </Text>
-                        <View style={styles.payableMetaRow}>
-                          {tx.dueDate ? (
-                            <View
-                              style={[
-                                styles.dueBadge,
-                                overdue ? styles.dueBadgeOverdue : styles.dueBadgeUpcoming,
-                              ]}
-                            >
-                              <Text
-                                style={[
-                                  styles.dueBadgeText,
-                                  overdue ? styles.dueBadgeTextOverdue : styles.dueBadgeTextUpcoming,
-                                ]}
-                              >
-                                {overdue
-                                  ? locale === 'pt-BR'
-                                    ? `Venceu ${formatShortDate(tx.dueDate)}`
-                                    : `Due ${formatShortDate(tx.dueDate)}`
-                                  : locale === 'pt-BR'
-                                    ? `Vence ${formatShortDate(tx.dueDate)}`
-                                    : `Due ${formatShortDate(tx.dueDate)}`}
-                              </Text>
-                            </View>
-                          ) : null}
-                          <Text style={styles.payableAmount}>{formatCurrency(tx.amount)}</Text>
-                        </View>
-                      </View>
-
-                      <Pressable
-                        onPress={() => setPayingTx(tx)}
-                        style={({ pressed }) => [
-                          styles.settleBtn,
-                          pressed && styles.settleBtnPressed,
-                        ]}
-                      >
-                        <Text style={styles.settleBtnText}>
-                          {locale === 'pt-BR' ? 'Quitar' : 'Pay'}
-                        </Text>
-                      </Pressable>
-                    </View>
-                  );
-                })}
-              </View>
-            </View>
-          ) : (
-            <View style={styles.clearPayablesCard}>
-              <CheckCircle2 size={18} color={colors.success} />
-              <Text style={styles.clearPayablesText}>
-                {locale === 'pt-BR'
-                  ? 'Nenhuma conta a pagar (fiado) pendente.'
-                  : 'No pending supplier payables.'}
-              </Text>
-            </View>
-          )}
-
-          {/* Income by Payment Method Card */}
-          <View style={styles.card}>
-            <View style={styles.cardTitleRow}>
-              <Text style={styles.cardTitle}>
-                {locale === 'pt-BR'
-                  ? 'Receitas por forma de pagamento'
-                  : 'Income by payment method'}
-              </Text>
-              <Text style={styles.cardTitleMeta}>
-                Total: {formatCurrency(totalIncomePaid)}
-              </Text>
-            </View>
-
-            <View style={styles.barsList}>
-              {PAYMENT_BAR_CONFIG.map(({ method, color }) => {
-                const amount = Number(summary?.incomeByPaymentMethod?.[method] ?? 0);
-                const pct =
-                  totalIncomePaid > 0 ? Math.round((amount / totalIncomePaid) * 100) : 0;
-                const widthPct =
-                  totalIncomePaid > 0
-                    ? Math.min(100, Math.max(amount > 0 ? 4 : 0, (amount / totalIncomePaid) * 100))
-                    : 0;
-
-                return (
-                  <View key={method} style={styles.barItem}>
-                    <View style={styles.barHeaderRow}>
-                      <View style={styles.barLabelLeft}>
-                        <View style={[styles.barDot, { backgroundColor: color }]} />
-                        <Text style={styles.barMethodName}>{t.orderPaymentMethod[method]}</Text>
-                      </View>
-                      <View style={styles.barValueRight}>
-                        <Text style={styles.barAmount}>{formatCurrency(amount)}</Text>
-                        <Text style={styles.barPercent}> ({pct}%)</Text>
-                      </View>
-                    </View>
-                    <View style={styles.barTrack}>
+              {sortedPendingPayables.length > 0 ? (
+                <View style={[styles.fiadoCard, hasOverdue && styles.fiadoCardOverdue]}>
+                  <View style={[styles.fiadoHeader, !hasOverdue && styles.fiadoHeaderWarning]}>
+                    <View style={styles.fiadoHeaderLeft}>
                       <View
                         style={[
-                          styles.barFill,
-                          { width: `${widthPct}%`, backgroundColor: color },
+                          styles.fiadoIconCircle,
+                          !hasOverdue && styles.fiadoIconCircleWarning,
                         ]}
-                      />
+                      >
+                        <AlertTriangle
+                          size={12}
+                          color={hasOverdue ? colors.danger : colors.warning}
+                          strokeWidth={2.4}
+                        />
+                      </View>
+                      <Text
+                        style={[
+                          styles.fiadoTitle,
+                          !hasOverdue && styles.fiadoTitleWarning,
+                        ]}
+                      >
+                        {locale === 'pt-BR'
+                          ? `Contas Pendentes (${sortedPendingPayables.length})`
+                          : `Pending Bills (${sortedPendingPayables.length})`}
+                      </Text>
+                    </View>
+                    <View style={[styles.overduePill, !hasOverdue && styles.onTrackPill]}>
+                      <Text
+                        style={[
+                          styles.overduePillText,
+                          !hasOverdue && styles.onTrackPillText,
+                        ]}
+                      >
+                        {hasOverdue
+                          ? locale === 'pt-BR'
+                            ? 'Com vencidas'
+                            : 'Overdue'
+                          : locale === 'pt-BR'
+                            ? 'Em dia'
+                            : 'On track'}
+                      </Text>
                     </View>
                   </View>
-                );
-              })}
-            </View>
-          </View>
 
-          {/* Recent Transactions Section */}
-          <View style={styles.recentSection}>
-            <View style={styles.recentHeader}>
-              <Text style={styles.recentOverline}>
-                {locale === 'pt-BR' ? 'ÚLTIMAS MOVIMENTAÇÕES' : 'RECENT TRANSACTIONS'}
-              </Text>
-              {transactions.length > 6 ? (
-                <Pressable onPress={() => setShowAllTransactions((prev) => !prev)} hitSlop={8}>
-                  <Text style={styles.viewAllLink}>
-                    {showAllTransactions
-                      ? locale === 'pt-BR'
-                        ? 'Mostrar menos'
-                        : 'Show less'
-                      : locale === 'pt-BR'
-                        ? `Ver todas (${transactions.length})`
-                        : `View all (${transactions.length})`}
-                  </Text>
-                </Pressable>
-              ) : null}
-            </View>
+                  <View style={styles.fiadoBody}>
+                    {sortedPendingPayables.map((tx) => {
+                      const overdue = isPastDue(tx.dueDate);
+                      return (
+                        <View key={tx.id} style={styles.payableRow}>
+                          <View style={styles.payableInfo}>
+                            <Text style={styles.payableTitle} numberOfLines={2}>
+                              {tx.supplierName
+                                ? `${tx.supplierName} · ${formatTransactionDescription(tx.description, locale)}`
+                                : formatTransactionDescription(tx.description, locale)}
+                            </Text>
+                            <View style={styles.payableMetaRow}>
+                              {tx.dueDate ? (
+                                <View
+                                  style={[
+                                    styles.dueBadge,
+                                    overdue ? styles.dueBadgeOverdue : styles.dueBadgeUpcoming,
+                                  ]}
+                                >
+                                  <Text
+                                    style={[
+                                      styles.dueBadgeText,
+                                      overdue
+                                        ? styles.dueBadgeTextOverdue
+                                        : styles.dueBadgeTextUpcoming,
+                                    ]}
+                                  >
+                                    {overdue
+                                      ? locale === 'pt-BR'
+                                        ? `Venceu ${formatShortDate(tx.dueDate)}`
+                                        : `Overdue ${formatShortDate(tx.dueDate)}`
+                                      : locale === 'pt-BR'
+                                        ? `Vence ${formatShortDate(tx.dueDate)}`
+                                        : `Due ${formatShortDate(tx.dueDate)}`}
+                                  </Text>
+                                </View>
+                              ) : null}
+                              <Text style={styles.payableAmount}>
+                                {formatCurrency(tx.amount)}
+                              </Text>
+                            </View>
+                          </View>
 
-            <View style={styles.txCard}>
-              {visibleTransactions.length === 0 ? (
-                <View style={styles.emptyTxBox}>
-                  <Text style={styles.emptyTxText}>
-                    {locale === 'pt-BR'
-                      ? 'Nenhuma movimentação registrada neste mês.'
-                      : 'No transactions recorded for this month.'}
-                  </Text>
+                          <Pressable
+                            disabled={isReadOnly}
+                            onPress={() => setPayingTx(tx)}
+                            style={({ pressed }) => [
+                              styles.settleBtn,
+                              pressed && !isReadOnly && styles.settleBtnPressed,
+                              isReadOnly && { opacity: 0.45 },
+                            ]}
+                          >
+                            <Text style={styles.settleBtnText}>
+                              {locale === 'pt-BR' ? 'Quitar' : 'Pay'}
+                            </Text>
+                          </Pressable>
+                        </View>
+                      );
+                    })}
+                  </View>
                 </View>
               ) : (
-                visibleTransactions.map((tx, index) => {
-                  const isIncome = tx.type === 'INCOME';
-                  const isPending = tx.status === 'PENDING';
-                  const overdue = isPending && isPastDue(tx.dueDate);
+                <View style={styles.emptyPanelCard}>
+                  <View style={[styles.emptyIconCircle, { backgroundColor: colors.successSoft }]}>
+                    <CheckCircle2 size={24} color={colors.successDark} />
+                  </View>
+                  <Text style={styles.emptyPanelTitle}>
+                    {locale === 'pt-BR' ? 'Contas em dia!' : 'All bills paid!'}
+                  </Text>
+                  <Text style={styles.emptyPanelSub}>
+                    {locale === 'pt-BR'
+                      ? 'Nenhuma conta a pagar (fiado) pendente em fornecedores no momento.'
+                      : 'No pending supplier payables at the moment.'}
+                  </Text>
+                </View>
+              )}
+            </>
+          ) : null}
 
-                  const subtitle = isPending
-                    ? tx.dueDate
-                      ? locale === 'pt-BR'
-                        ? `${overdue ? 'Venceu' : 'Vence'} ${formatShortDate(tx.dueDate)} · Pendente`
-                        : `Due ${formatShortDate(tx.dueDate)} · Pending`
-                      : locale === 'pt-BR'
-                        ? 'Pendente'
-                        : 'Pending'
-                    : `${formatTxTimestamp(tx.paidAt ?? tx.createdAt, locale)} · ${
-                        t.paymentMethod[tx.paymentMethod]
-                      }`;
-
-                  return (
-                    <Pressable
-                      key={tx.id}
-                      disabled={!isPending}
-                      onPress={() => {
-                        if (isPending) setPayingTx(tx);
-                      }}
-                      style={({ pressed }) => [
-                        styles.txRow,
-                        index > 0 && styles.txRowDivider,
-                        pressed && isPending && styles.txRowPressed,
+          {/* ==================== TAB 4: INDICADORES ==================== */}
+          {activeTab === 'indicators' ? (
+            <>
+              {/* Real Repair Margin Card */}
+              <View style={styles.todayCard}>
+                <View style={styles.todayHeaderRow}>
+                  <View style={styles.todayTitleGroup}>
+                    <View
+                      style={[
+                        styles.todayIconBox,
+                        {
+                          backgroundColor:
+                            profitability && profitability.estimatedNetProfit < 0
+                              ? colors.dangerSoft
+                              : colors.successSoft,
+                        },
                       ]}
                     >
-                      <View style={styles.txLeft}>
-                        <View
-                          style={[
-                            styles.txIconBox,
-                            isPending
-                              ? styles.txIconBoxPending
-                              : isIncome
-                                ? styles.txIconBoxIncome
-                                : styles.txIconBoxExpense,
-                          ]}
-                        >
-                          {isPending ? (
-                            <Clock size={14} color={colors.warning} strokeWidth={2.2} />
-                          ) : isIncome ? (
-                            <Plus size={14} color={colors.success} strokeWidth={2.5} />
-                          ) : (
-                            <Minus size={14} color={colors.danger} strokeWidth={2.5} />
-                          )}
-                        </View>
+                      <TrendingUp
+                        size={15}
+                        color={
+                          profitability && profitability.estimatedNetProfit < 0
+                            ? colors.dangerDark
+                            : colors.successDark
+                        }
+                        strokeWidth={2.2}
+                      />
+                    </View>
+                    <View>
+                      <Text style={styles.todayOverline}>
+                        {locale === 'pt-BR' ? 'MARGEM REAL DOS REPAROS' : 'REAL REPAIR MARGIN'}
+                      </Text>
+                      <Text style={styles.todaySubmeta}>
+                        {profitability && profitability.deliveredItemsCount > 0
+                          ? locale === 'pt-BR'
+                            ? `${profitability.deliveredItemsCount} entregue(s) em ${monthLabel}`
+                            : `${profitability.deliveredItemsCount} delivered in ${monthLabel}`
+                          : locale === 'pt-BR'
+                            ? `Nenhum reparo entregue em ${monthLabel}`
+                            : `No repairs delivered in ${monthLabel}`}
+                      </Text>
+                    </View>
+                  </View>
 
-                        <View style={styles.txCopy}>
-                          <Text style={styles.txTitle} numberOfLines={1}>
-                            {tx.supplierName
-                              ? `${tx.supplierName} · ${formatTransactionDescription(tx.description, locale)}`
-                              : formatTransactionDescription(tx.description, locale)}
+                  {profitability && profitability.deliveredItemsCount > 0 ? (
+                    <View
+                      style={[
+                        styles.updatedBadge,
+                        profitability.estimatedNetProfit < 0 && {
+                          backgroundColor: colors.dangerSoft,
+                          borderColor: colors.dangerBorder,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.updatedBadgeText,
+                          profitability.estimatedNetProfit < 0 && { color: colors.dangerDark },
+                        ]}
+                      >
+                        {Number(profitability.profitMarginPercent).toFixed(1)}%
+                      </Text>
+                    </View>
+                  ) : null}
+                </View>
+
+                {profitability && profitability.deliveredItemsCount > 0 ? (
+                  <>
+                    <View style={styles.todayBalanceRow}>
+                      <Text
+                        style={[
+                          styles.todayBalanceValue,
+                          profitability.estimatedNetProfit < 0 && styles.heroBalanceNegative,
+                        ]}
+                      >
+                        {profitability.estimatedNetProfit < 0
+                          ? `- ${formatCurrency(Math.abs(profitability.estimatedNetProfit))}`
+                          : formatCurrency(profitability.estimatedNetProfit)}
+                      </Text>
+                      <Text style={styles.todayBalanceCaption}>
+                        {locale === 'pt-BR' ? 'Lucro líquido estimado' : 'Estimated net profit'}
+                      </Text>
+                    </View>
+
+                    <View style={styles.todayBreakdownRow}>
+                      <View style={styles.todayMiniPill}>
+                        <Text style={styles.todayMiniLabel}>
+                          {locale === 'pt-BR' ? 'Faturado OS' : 'Repairs rev.'}
+                        </Text>
+                        <Text style={styles.todayMiniValue} numberOfLines={1}>
+                          {formatCurrency(profitability.totalRevenue)}
+                        </Text>
+                      </View>
+                      <View style={styles.todayMiniPill}>
+                        <Text style={styles.todayMiniLabel}>
+                          {locale === 'pt-BR' ? 'Custo peças' : 'Parts cost'}
+                        </Text>
+                        <Text
+                          style={[styles.todayMiniValue, { color: colors.dangerDark }]}
+                          numberOfLines={1}
+                        >
+                          - {formatCurrency(profitability.totalPartsCostActual)}
+                        </Text>
+                      </View>
+                    </View>
+                  </>
+                ) : (
+                  <Text style={styles.emptyTxText}>
+                    {locale === 'pt-BR'
+                      ? 'A margem real é calculada automaticamente conforme os aparelhos são entregues no mês.'
+                      : 'Net repair margin is calculated automatically as items are delivered.'}
+                  </Text>
+                )}
+              </View>
+
+              {/* Workshop Performance Indicators */}
+              {analytics ? (
+                <>
+                  <View style={styles.todayCard}>
+                    <View style={styles.todayHeaderRow}>
+                      <View style={styles.todayTitleGroup}>
+                        <View style={[styles.todayIconBox, { backgroundColor: colors.infoSoft }]}>
+                          <BarChart3 size={15} color={colors.brandPrimary} strokeWidth={2.2} />
+                        </View>
+                        <View>
+                          <Text style={styles.todayOverline}>
+                            {locale === 'pt-BR'
+                              ? 'DESEMPENHO DA OFICINA'
+                              : 'WORKSHOP PERFORMANCE'}
                           </Text>
-                          <Text
-                            style={[
-                              styles.txSubtitle,
-                              isPending &&
-                                (overdue ? styles.txSubtitleOverdue : styles.txSubtitlePending),
-                            ]}
-                            numberOfLines={1}
-                          >
-                            {subtitle}
+                          <Text style={styles.todaySubmeta}>
+                            {locale === 'pt-BR'
+                              ? `Aprovação, SLA, ticket e garantia · ${monthLabel}`
+                              : `Approval, SLA, ticket & warranty · ${monthLabel}`}
                           </Text>
                         </View>
                       </View>
+                    </View>
 
-                      <Text
-                        style={[
-                          styles.txAmount,
-                          isPending
-                            ? styles.txAmountPending
-                            : isIncome
-                              ? styles.txAmountIncome
-                              : styles.txAmountExpense,
-                        ]}
-                      >
-                        {isIncome ? '+' : '-'} {formatCurrency(tx.amount)}
-                      </Text>
-                    </Pressable>
-                  );
-                })
-              )}
-            </View>
-          </View>
+                    <View style={styles.todayBreakdownRow}>
+                      <View style={styles.todayMiniPill}>
+                        <Text style={styles.todayMiniLabel}>
+                          {locale === 'pt-BR' ? 'Aprovação' : 'Approval'}
+                        </Text>
+                        <Text
+                          style={[styles.todayMiniValue, { color: colors.successDark }]}
+                          numberOfLines={1}
+                        >
+                          {analytics.quoteApprovalRatePercent != null
+                            ? `${Number(analytics.quoteApprovalRatePercent).toFixed(0)}%`
+                            : '—'}
+                        </Text>
+                      </View>
+                      <View style={styles.todayMiniPill}>
+                        <Text style={styles.todayMiniLabel}>
+                          {locale === 'pt-BR' ? 'Ticket médio' : 'Avg. ticket'}
+                        </Text>
+                        <Text style={styles.todayMiniValue} numberOfLines={1}>
+                          {formatCurrency(analytics.averageTicket)}
+                        </Text>
+                      </View>
+                      <View style={styles.todayMiniPill}>
+                        <Text style={styles.todayMiniLabel}>
+                          {locale === 'pt-BR' ? 'Garantia' : 'Warranty'}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.todayMiniValue,
+                            analytics.warrantyReturnRatePercent > 10 && {
+                              color: colors.dangerDark,
+                            },
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {Number(analytics.warrantyReturnRatePercent).toFixed(1)}%
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View style={styles.todayBreakdownRow}>
+                      <View style={styles.todayMiniPill}>
+                        <Text style={styles.todayMiniLabel}>
+                          {locale === 'pt-BR' ? 'SLA Orçam.' : 'SLA Quote'}
+                        </Text>
+                        <Text style={styles.todayMiniValue} numberOfLines={1}>
+                          {formatHoursMetric(analytics.avgIntakeToQuoteHours)}
+                        </Text>
+                      </View>
+                      <View style={styles.todayMiniPill}>
+                        <Text style={styles.todayMiniLabel}>
+                          {locale === 'pt-BR' ? 'SLA Reparo' : 'SLA Repair'}
+                        </Text>
+                        <Text style={styles.todayMiniValue} numberOfLines={1}>
+                          {formatHoursMetric(analytics.avgApprovalToReadyHours)}
+                        </Text>
+                      </View>
+                      <View style={styles.todayMiniPill}>
+                        <Text style={styles.todayMiniLabel}>
+                          {locale === 'pt-BR' ? 'Em atraso' : 'Overdue'}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.todayMiniValue,
+                            analytics.overdueActiveCount > 0 && { color: colors.dangerDark },
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {analytics.overdueActiveCount}
+                        </Text>
+                      </View>
+                    </View>
+                  </View>
+
+                  {/* Live Bottlenecks Card */}
+                  <View style={styles.todayCard}>
+                    <View style={styles.todayHeaderRow}>
+                      <View style={styles.todayTitleGroup}>
+                        <View style={[styles.todayIconBox, { backgroundColor: colors.warningSoft }]}>
+                          <Clock size={15} color={colors.warningDark} strokeWidth={2.2} />
+                        </View>
+                        <View>
+                          <Text style={styles.todayOverline}>
+                            {locale === 'pt-BR' ? 'GARGALOS AO VIVO' : 'LIVE BOTTLENECKS'}
+                          </Text>
+                          <Text style={styles.todaySubmeta}>
+                            {locale === 'pt-BR'
+                              ? 'Situação atual da bancada agora'
+                              : 'Current live workbench queue'}
+                          </Text>
+                        </View>
+                      </View>
+                    </View>
+
+                    <View style={styles.bottlenecksGrid}>
+                      <View style={styles.bottleneckCell}>
+                        <Text style={styles.bottleneckValue}>{analytics.awaitingQuoteCount}</Text>
+                        <Text style={styles.bottleneckLabel}>
+                          {locale === 'pt-BR' ? 'Sem orçamento' : 'Awaiting quote'}
+                        </Text>
+                      </View>
+                      <View style={styles.bottleneckCell}>
+                        <Text style={styles.bottleneckValue}>{analytics.awaitingApprovalCount}</Text>
+                        <Text style={styles.bottleneckLabel}>
+                          {locale === 'pt-BR' ? 'Aguard. aprovação' : 'Awaiting approval'}
+                        </Text>
+                      </View>
+                      <View style={styles.bottleneckCell}>
+                        <Text style={styles.bottleneckValue}>{analytics.waitingPartsCount}</Text>
+                        <Text style={styles.bottleneckLabel}>
+                          {locale === 'pt-BR' ? 'Aguard. peça' : 'Waiting parts'}
+                        </Text>
+                      </View>
+                      <View style={styles.bottleneckCell}>
+                        <Text
+                          style={[
+                            styles.bottleneckValue,
+                            analytics.readyForPickupCount > 0 && { color: colors.successDark },
+                          ]}
+                        >
+                          {analytics.readyForPickupCount}
+                        </Text>
+                        <Text style={styles.bottleneckLabel}>
+                          {locale === 'pt-BR' ? 'Prontos p/ retirada' : 'Ready for pickup'}
+                        </Text>
+                      </View>
+                    </View>
+                  </View>
+                </>
+              ) : analyticsQuery.isLoading ? (
+                <View style={styles.emptyPanelCard}>
+                  <ActivityIndicator color={colors.brandPrimary} />
+                  <Text style={styles.emptyPanelSub}>{t.common.loading}</Text>
+                </View>
+              ) : null}
+            </>
+          ) : null}
         </ScrollView>
       )}
 
       {/* Floating Action Button (+ Lançar) */}
       <Pressable
+        disabled={isReadOnly}
         onPress={() => setEntryModalOpen(true)}
-        style={({ pressed }) => [styles.fab, pressed && styles.fabPressed]}
+        style={({ pressed }) => [
+          styles.fab,
+          pressed && !isReadOnly && styles.fabPressed,
+          isReadOnly && { opacity: 0.42 },
+        ]}
         accessibilityRole="button"
+        accessibilityState={{ disabled: isReadOnly }}
         accessibilityLabel={locale === 'pt-BR' ? 'Novo lançamento' : 'New entry'}
       >
         <Plus size={17} color={colors.textOnDark} strokeWidth={2.5} />
@@ -1227,9 +1620,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: spacing.lg,
     paddingTop: spacing.sm,
-    paddingBottom: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.borderSubtle,
+    paddingBottom: 10,
     backgroundColor: colors.bgCanvas,
     gap: 10,
   },
@@ -1291,10 +1682,70 @@ const styles = StyleSheet.create({
   iconSquareBtnPressed: {
     backgroundColor: colors.bgSubtle,
   },
+  segmentedBarWrap: {
+    paddingHorizontal: spacing.lg,
+    paddingBottom: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.borderSubtle,
+    backgroundColor: colors.bgCanvas,
+  },
+  segmentedBar: {
+    flexDirection: 'row',
+    backgroundColor: colors.bgSubtle,
+    borderRadius: radius.md,
+    padding: 3,
+    gap: 3,
+  },
+  segmentedTab: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    paddingVertical: 8,
+    paddingHorizontal: 4,
+    borderRadius: radius.sm + 2,
+  },
+  segmentedTabActive: {
+    backgroundColor: colors.bgSurface,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.08,
+    shadowRadius: 2,
+    elevation: 2,
+  },
+  segmentedTabText: {
+    fontFamily: fonts.bodyMedium,
+    fontSize: 11.5,
+    color: colors.textSecondary,
+  },
+  segmentedTabTextActive: {
+    fontFamily: fonts.bodyBold,
+    color: colors.textPrimary,
+  },
+  tabBadge: {
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
+    paddingHorizontal: 4,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tabBadgeDanger: {
+    backgroundColor: colors.danger,
+  },
+  tabBadgeWarn: {
+    backgroundColor: colors.warning,
+  },
+  tabBadgeText: {
+    fontFamily: fonts.monoBold,
+    fontSize: 9.5,
+    color: colors.textOnDark,
+  },
   scrollContent: {
     padding: spacing.lg,
     paddingBottom: 96,
-    gap: 14,
+    gap: 12,
   },
   heroCard: {
     backgroundColor: colors.bgSurface,
@@ -1312,7 +1763,7 @@ const styles = StyleSheet.create({
   },
   heroOverline: {
     fontFamily: fonts.monoBold,
-    fontSize: 11,
+    fontSize: 10.5,
     letterSpacing: 0.5,
     color: colors.textMuted,
   },
@@ -1320,8 +1771,8 @@ const styles = StyleSheet.create({
     backgroundColor: colors.successSoft,
     borderWidth: 1,
     borderColor: colors.successBorder,
-    borderRadius: 4,
-    paddingHorizontal: 7,
+    borderRadius: radius.sm,
+    paddingHorizontal: 8,
     paddingVertical: 2,
   },
   updatedBadgeText: {
@@ -1331,7 +1782,7 @@ const styles = StyleSheet.create({
   },
   heroBalance: {
     fontFamily: fonts.monoBold,
-    fontSize: 30,
+    fontSize: 28,
     letterSpacing: -0.7,
     color: colors.textPrimary,
   },
@@ -1349,8 +1800,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.successBorder,
     borderRadius: radius.md,
-    padding: 11,
-    gap: 4,
+    padding: 10,
+    gap: 3,
   },
   expensePill: {
     flex: 1,
@@ -1358,8 +1809,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.dangerBorder,
     borderRadius: radius.md,
-    padding: 11,
-    gap: 4,
+    padding: 10,
+    gap: 3,
   },
   pillLabelRow: {
     flexDirection: 'row',
@@ -1385,6 +1836,123 @@ const styles = StyleSheet.create({
     fontFamily: fonts.monoBold,
     fontSize: 13,
     color: colors.dangerDark,
+  },
+  payableAlertBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    borderWidth: 1,
+    borderRadius: radius.lg,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+  },
+  payableAlertDanger: {
+    backgroundColor: colors.dangerSoft,
+    borderColor: colors.dangerBorder,
+  },
+  payableAlertWarn: {
+    backgroundColor: colors.warningSoft,
+    borderColor: colors.warningBorder,
+  },
+  payableAlertLeft: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    minWidth: 0,
+  },
+  payableAlertCopy: {
+    flex: 1,
+    minWidth: 0,
+    gap: 1,
+  },
+  payableAlertTitle: {
+    fontFamily: fonts.bodyBold,
+    fontSize: 12.5,
+  },
+  payableAlertTitleDanger: {
+    color: colors.dangerDark,
+  },
+  payableAlertTitleWarn: {
+    color: colors.warningDark,
+  },
+  payableAlertSub: {
+    fontFamily: fonts.bodyRegular,
+    fontSize: 11,
+    color: colors.textSecondary,
+  },
+  compactKpiRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  compactKpiTile: {
+    flex: 1,
+    backgroundColor: colors.bgSurface,
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
+    borderRadius: radius.lg,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    gap: 4,
+  },
+  compactKpiLabel: {
+    fontFamily: fonts.monoBold,
+    fontSize: 10,
+    letterSpacing: 0.5,
+    color: colors.textMuted,
+  },
+  compactKpiValue: {
+    fontFamily: fonts.monoBold,
+    fontSize: 16,
+    color: colors.textPrimary,
+  },
+  filterChipsRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  filterChip: {
+    backgroundColor: colors.bgSurface,
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
+    borderRadius: radius.pill,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+  },
+  filterChipActive: {
+    backgroundColor: colors.darkPillBg,
+    borderColor: colors.darkPillBg,
+  },
+  filterChipText: {
+    fontFamily: fonts.monoMedium,
+    fontSize: 11.5,
+    color: colors.textSecondary,
+  },
+  filterChipTextActive: {
+    color: colors.textOnDark,
+  },
+  suppliersLinkRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    backgroundColor: colors.bgSurface,
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
+    borderRadius: radius.lg,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  suppliersLinkLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+    flex: 1,
+  },
+  suppliersLinkText: {
+    fontFamily: fonts.bodySemiBold,
+    fontSize: 13,
+    color: colors.textPrimary,
   },
   fiadoCard: {
     backgroundColor: colors.bgSurface,
@@ -1457,24 +2025,8 @@ const styles = StyleSheet.create({
     color: colors.warningDark,
   },
   fiadoBody: {
-    padding: 14,
+    padding: 12,
     gap: 10,
-  },
-  fiadoTotalRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  fiadoTotalLabel: {
-    fontFamily: fonts.bodyRegular,
-    fontSize: 12,
-    color: colors.textMuted,
-  },
-  fiadoTotalValue: {
-    fontFamily: fonts.monoBold,
-    fontSize: 13,
-    color: colors.textPrimary,
   },
   payableRow: {
     flexDirection: 'row',
@@ -1493,7 +2045,7 @@ const styles = StyleSheet.create({
   },
   payableTitle: {
     fontFamily: fonts.bodySemiBold,
-    fontSize: 12,
+    fontSize: 12.5,
     color: colors.textPrimary,
   },
   payableMetaRow: {
@@ -1528,7 +2080,7 @@ const styles = StyleSheet.create({
   },
   payableAmount: {
     fontFamily: fonts.monoBold,
-    fontSize: 11,
+    fontSize: 11.5,
     color: colors.textPrimary,
   },
   settleBtn: {
@@ -1547,30 +2099,13 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: colors.textOnDark,
   },
-  clearPayablesCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    backgroundColor: colors.successSoft,
-    borderWidth: 1,
-    borderColor: colors.successBorder,
-    borderRadius: radius.lg,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-  },
-  clearPayablesText: {
-    fontFamily: fonts.bodyMedium,
-    fontSize: 13,
-    color: colors.successDark,
-    flex: 1,
-  },
   card: {
     backgroundColor: colors.bgSurface,
     borderWidth: 1,
     borderColor: colors.borderSubtle,
     borderRadius: radius.lg,
-    padding: 16,
-    gap: 14,
+    padding: 14,
+    gap: 12,
   },
   cardTitleRow: {
     flexDirection: 'row',
@@ -1586,14 +2121,14 @@ const styles = StyleSheet.create({
   },
   cardTitleMeta: {
     fontFamily: fonts.monoMedium,
-    fontSize: 10,
+    fontSize: 11,
     color: colors.textMuted,
   },
   barsList: {
-    gap: 12,
+    gap: 10,
   },
   barItem: {
-    gap: 5,
+    gap: 4,
   },
   barHeaderRow: {
     flexDirection: 'row',
@@ -1631,7 +2166,7 @@ const styles = StyleSheet.create({
     color: colors.textMuted,
   },
   barTrack: {
-    height: 8,
+    height: 7,
     borderRadius: radius.pill,
     backgroundColor: colors.bgSubtle,
     overflow: 'hidden',
@@ -1651,7 +2186,7 @@ const styles = StyleSheet.create({
   },
   recentOverline: {
     fontFamily: fonts.monoBold,
-    fontSize: 11,
+    fontSize: 10.5,
     letterSpacing: 0.5,
     color: colors.textMuted,
   },
@@ -1675,6 +2210,45 @@ const styles = StyleSheet.create({
     fontFamily: fonts.bodyRegular,
     fontSize: 13,
     color: colors.textMuted,
+    textAlign: 'center',
+  },
+  emptyPanelBox: {
+    paddingVertical: 32,
+    paddingHorizontal: 20,
+    alignItems: 'center',
+    gap: 8,
+  },
+  emptyPanelCard: {
+    backgroundColor: colors.bgSurface,
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
+    borderRadius: radius.lg,
+    paddingVertical: 32,
+    paddingHorizontal: 20,
+    alignItems: 'center',
+    gap: 8,
+  },
+  emptyIconCircle: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: colors.brandPrimarySoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 2,
+  },
+  emptyPanelTitle: {
+    fontFamily: fonts.headlineSemiBold,
+    fontSize: 15,
+    color: colors.textPrimary,
+    textAlign: 'center',
+  },
+  emptyPanelSub: {
+    fontFamily: fonts.bodyRegular,
+    fontSize: 13,
+    color: colors.textSecondary,
+    textAlign: 'center',
+    lineHeight: 19,
   },
   txRow: {
     flexDirection: 'row',
@@ -1682,7 +2256,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 10,
     paddingHorizontal: 12,
-    paddingVertical: 12,
+    paddingVertical: 11,
   },
   txRowDivider: {
     borderTopWidth: 1,
@@ -1879,8 +2453,34 @@ const styles = StyleSheet.create({
   },
   todayMiniValue: {
     fontFamily: fonts.monoBold,
-    fontSize: 11,
+    fontSize: 11.5,
     color: colors.textPrimary,
+  },
+  bottlenecksGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  bottleneckCell: {
+    width: '48%',
+    flexGrow: 1,
+    backgroundColor: colors.bgCanvas,
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
+    borderRadius: radius.md,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 2,
+  },
+  bottleneckValue: {
+    fontFamily: fonts.monoBold,
+    fontSize: 18,
+    color: colors.textPrimary,
+  },
+  bottleneckLabel: {
+    fontFamily: fonts.bodyRegular,
+    fontSize: 11.5,
+    color: colors.textSecondary,
   },
   exportBackdrop: {
     flex: 1,

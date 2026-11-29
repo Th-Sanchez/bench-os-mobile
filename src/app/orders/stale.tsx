@@ -34,7 +34,7 @@ import { colors, fonts, radius, spacing } from '@/theme/tokens';
 import type { OrderItemQueueResponse } from '@/types/api';
 import { getWaitingDays } from '@/utils/staleItems';
 
-type StaleFilter = 'ALL' | 'OVER_30' | 'OVER_90' | 'ELIGIBLE';
+type StaleFilter = 'ALL' | 'REJECTED' | 'OVER_30' | 'OVER_90' | 'ELIGIBLE';
 
 function buildWhatsappPhone(rawPhone: string): string {
   const digits = rawPhone.replace(/\D/g, '');
@@ -106,16 +106,19 @@ export default function StaleAppliancesScreen() {
   }, [staleQuery.data, eligibleQuery.data, eligibleIdSet, abandonmentDays]);
 
   const counts = useMemo(() => {
+    let rejected = 0;
     let over30 = 0;
     let over90 = 0;
     let eligible = 0;
     for (const entry of enrichedItems) {
+      if (entry.item.status === 'REJECTED') rejected += 1;
       if (entry.waitingDays >= 30) over30 += 1;
       if (entry.waitingDays >= 90) over90 += 1;
       if (entry.isEligible) eligible += 1;
     }
     return {
       ALL: enrichedItems.length,
+      REJECTED: rejected,
       OVER_30: over30,
       OVER_90: over90,
       ELIGIBLE: eligible,
@@ -124,6 +127,7 @@ export default function StaleAppliancesScreen() {
 
   const visibleItems = useMemo(() => {
     return enrichedItems.filter((entry) => {
+      if (filter === 'REJECTED') return entry.item.status === 'REJECTED';
       if (filter === 'OVER_30') return entry.waitingDays >= 30;
       if (filter === 'OVER_90') return entry.waitingDays >= 90;
       if (filter === 'ELIGIBLE') return entry.isEligible;
@@ -234,6 +238,10 @@ export default function StaleAppliancesScreen() {
 
   const filterChips: { key: StaleFilter; label: string }[] = [
     { key: 'ALL', label: `${locale === 'pt-BR' ? 'Todos' : 'All'} (${counts.ALL})` },
+    {
+      key: 'REJECTED',
+      label: `${locale === 'pt-BR' ? 'Recusados' : 'Rejected'} (${counts.REJECTED})`,
+    },
     { key: 'OVER_30', label: `+30d (${counts.OVER_30})` },
     { key: 'OVER_90', label: `+90d (${counts.OVER_90})` },
     {
