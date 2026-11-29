@@ -10,12 +10,14 @@ import type {
   CreateServiceOrderRequest,
   CreateUserRequest,
   CreateWarrantyReturnRequest,
+  CustomerOriginsResponse,
   CustomerResponse,
   DailyCashClosingResponse,
   DeliverItemRequest,
   FinancialSummaryResponse,
   FinancialTransactionResponse,
   ForgotPasswordRequest,
+  GeocodeMissingResultResponse,
   ItemPaymentSummaryResponse,
   ItemPhotoResponse,
   ItemStatus,
@@ -176,6 +178,12 @@ export const customersApi = {
     apiRequest<CustomerResponse>(`/api/v1/customers/${id}`, { method: 'PUT', body: payload }),
   remove: (id: string) =>
     apiRequest<void>(`/api/v1/customers/${id}`, { method: 'DELETE' }),
+  getOrigins: () =>
+    apiRequest<CustomerOriginsResponse>('/api/v1/customers/origins'),
+  geocodeMissing: () =>
+    apiRequest<GeocodeMissingResultResponse>('/api/v1/customers/geocode-missing', {
+      method: 'POST',
+    }),
 };
 
 export const ordersApi = {

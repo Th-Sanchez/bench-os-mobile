@@ -221,6 +221,14 @@ export interface CustomerResponse {
   phone: string;
   document: string | null;
   notes: string | null;
+  zipCode: string | null;
+  street: string | null;
+  streetNumber: string | null;
+  neighborhood: string | null;
+  city: string | null;
+  state: string | null;
+  latitude: number | null;
+  longitude: number | null;
   createdAt: string;
 }
 
@@ -229,6 +237,14 @@ export interface UpsertCustomerRequest {
   phone: string;
   document?: string;
   notes?: string;
+  zipCode?: string;
+  street?: string;
+  streetNumber?: string;
+  neighborhood?: string;
+  city?: string;
+  state?: string;
+  latitude?: number | null;
+  longitude?: number | null;
 }
 
 export interface BatchImportCustomersRequest {
@@ -240,6 +256,58 @@ export interface BatchImportCustomersResponse {
   duplicatesSkipped: number;
   invalidSkipped: number;
   customers: CustomerResponse[];
+}
+
+export interface WorkshopLocation {
+  name: string;
+  address: string | null;
+  latitude: number | null;
+  longitude: number | null;
+}
+
+export interface CustomerNeighborhoodSummary {
+  neighborhood: string;
+  city: string | null;
+  state: string | null;
+  customerCount: number;
+  sharePercent: number;
+  centerLat: number | null;
+  centerLng: number | null;
+}
+
+export interface CustomerCitySummary {
+  city: string;
+  state: string | null;
+  customerCount: number;
+  sharePercent: number;
+}
+
+export interface CustomerGeoPoint {
+  customerId: string;
+  customerName: string;
+  phone: string;
+  neighborhood: string | null;
+  city: string | null;
+  state: string | null;
+  formattedAddress: string | null;
+  latitude: number;
+  longitude: number;
+}
+
+export interface CustomerOriginsResponse {
+  totalCustomers: number;
+  customersWithAddress: number;
+  mappedCustomers: number;
+  unmappedWithAddress: number;
+  workshop: WorkshopLocation | null;
+  neighborhoods: CustomerNeighborhoodSummary[];
+  cities: CustomerCitySummary[];
+  points: CustomerGeoPoint[];
+}
+
+export interface GeocodeMissingResultResponse {
+  geocodedCount: number;
+  remainingCount: number;
 }
 
 // Order

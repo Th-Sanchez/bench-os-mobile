@@ -16,18 +16,21 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
-import { BookUser, MessageCircle, Search, UserPlus, Users, X } from 'lucide-react-native';
+import { BookUser, Map as MapIcon, MapPin, MessageCircle, Search, UserPlus, Users, X } from 'lucide-react-native';
 import { customersApi } from '@/api/endpoints';
 import { useAuth } from '@/auth/AuthProvider';
 import { CustomerFormModal } from '@/components/customers/CustomerFormModal';
+import { CustomerOriginsPanel } from '@/components/customers/CustomerOriginsPanel';
 import { PhoneContactsModal } from '@/components/customers/PhoneContactsModal';
 import { Button } from '@/components/ui/Button';
 import { useSubscriptionAccess } from '@/hooks/useSubscriptionAccess';
 import { useI18n } from '@/i18n/I18nProvider';
 import { colors, fonts, radius, spacing } from '@/theme/tokens';
 import type { CustomerResponse } from '@/types/api';
+import { formatCustomerShortLocation } from '@/utils/address';
 
 type CustomerFilter = 'ALL' | 'WITH_NOTES' | 'RECENT';
+type CustomersViewMode = 'LIST' | 'ORIGINS';
 
 function getInitials(name: string): string {
   return (
@@ -55,6 +58,7 @@ export default function CustomersScreen() {
   const { isReadOnly } = useSubscriptionAccess();
   const { t, locale, formatPhone } = useI18n();
 
+  const [viewMode, setViewMode] = useState<CustomersViewMode>('LIST');
   const [searchText, setSearchText] = useState('');
   const [filter, setFilter] = useState<CustomerFilter>('ALL');
   const [modalVisible, setModalVisible] = useState(false);
@@ -120,6 +124,7 @@ export default function CustomersScreen() {
 
   const renderCustomer = ({ item }: { item: CustomerResponse }) => {
     const hasNotes = Boolean(item.notes && item.notes.trim().length > 0);
+    const shortLocation = formatCustomerShortLocation(item);
 
     return (
       <Pressable
@@ -135,7 +140,14 @@ export default function CustomersScreen() {
               {item.name}
             </Text>
             <Text style={styles.customerPhone}>{formatPhone(item.phone)}</Text>
-            {hasNotes ? (
+            {shortLocation ? (
+              <View style={styles.noteRow}>
+                <MapPin size={11} color={colors.brandPrimary} />
+                <Text style={styles.noteText} numberOfLines={1}>
+                  {shortLocation}
+                </Text>
+              </View>
+            ) : hasNotes ? (
               <View style={styles.noteRow}>
                 <View style={styles.noteDot} />
                 <Text style={styles.noteText} numberOfLines={1}>
@@ -144,7 +156,7 @@ export default function CustomersScreen() {
               </View>
             ) : (
               <Text style={styles.noNotesText}>
-                {locale === 'pt-BR' ? 'Sem observações' : 'No notes'}
+                {locale === 'pt-BR' ? 'Sem bairro/observações' : 'No address/notes'}
               </Text>
             )}
           </View>
@@ -179,177 +191,224 @@ export default function CustomersScreen() {
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
-      <FlatList
-        data={displayedCustomers}
-        keyExtractor={(item) => item.id}
-        renderItem={renderCustomer}
-        contentContainerStyle={styles.listContent}
-        showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl
-            refreshing={customersQuery.isRefetching}
-            onRefresh={() => {
-              void customersQuery.refetch();
-            }}
-            tintColor={colors.brandPrimary}
-          />
-        }
-        ListHeaderComponent={
-          <View style={styles.headerBlock}>
-            {/* Top Title Row */}
-            <View style={styles.titleRow}>
-              <View>
-                <Text style={styles.shopOverline}>{shopName.toUpperCase()}</Text>
-                <Text style={styles.screenTitle}>{t.tabs.customers}</Text>
-              </View>
-              <View style={styles.headerRightGroup}>
-                {Platform.OS !== 'web' ? (
-                  <Pressable
-                    disabled={isReadOnly}
-                    onPress={() => setImportModalVisible(true)}
-                    style={({ pressed }) => [
-                      styles.importBadgeBtn,
-                      pressed && !isReadOnly && styles.btnPressed,
-                      isReadOnly && { opacity: 0.42 },
-                    ]}
-                    accessibilityState={{ disabled: isReadOnly }}
-                  >
-                    <BookUser size={14} color={colors.brandPrimary} strokeWidth={2.2} />
-                    <Text style={styles.importBadgeText}>
-                      {locale === 'pt-BR' ? 'Agenda' : 'Contacts'}
-                    </Text>
+      {/* Pinned Top Header + View Mode Tabs */}
+      <View style={styles.pinnedHeader}>
+        <View style={styles.titleRow}>
+          <View>
+            <Text style={styles.shopOverline}>{shopName.toUpperCase()}</Text>
+            <Text style={styles.screenTitle}>{t.tabs.customers}</Text>
+          </View>
+          <View style={styles.headerRightGroup}>
+            {Platform.OS !== 'web' ? (
+              <Pressable
+                disabled={isReadOnly}
+                onPress={() => setImportModalVisible(true)}
+                style={({ pressed }) => [
+                  styles.importBadgeBtn,
+                  pressed && !isReadOnly && styles.btnPressed,
+                  isReadOnly && { opacity: 0.42 },
+                ]}
+                accessibilityState={{ disabled: isReadOnly }}
+              >
+                <BookUser size={14} color={colors.brandPrimary} strokeWidth={2.2} />
+                <Text style={styles.importBadgeText}>
+                  {locale === 'pt-BR' ? 'Agenda' : 'Contacts'}
+                </Text>
+              </Pressable>
+            ) : null}
+            <View style={styles.countBadge}>
+              <View style={styles.countDot} />
+              <Text style={styles.countText}>
+                {allCustomers.length} {locale === 'pt-BR' ? 'ativos' : 'active'}
+              </Text>
+            </View>
+          </View>
+        </View>
+
+        {/* Segmented Switcher: Lista | Mapa & Bairros */}
+        <View style={styles.segmentRow}>
+          <Pressable
+            onPress={() => setViewMode('LIST')}
+            style={[styles.segmentBtn, viewMode === 'LIST' && styles.segmentBtnActive]}
+          >
+            <Users
+              size={14}
+              color={viewMode === 'LIST' ? colors.brandPrimary : colors.textMuted}
+            />
+            <Text
+              style={[
+                styles.segmentText,
+                viewMode === 'LIST' && styles.segmentTextActive,
+              ]}
+            >
+              {locale === 'pt-BR' ? 'Lista' : 'List'}
+            </Text>
+          </Pressable>
+
+          <Pressable
+            onPress={() => setViewMode('ORIGINS')}
+            style={[styles.segmentBtn, viewMode === 'ORIGINS' && styles.segmentBtnActive]}
+          >
+            <MapIcon
+              size={14}
+              color={viewMode === 'ORIGINS' ? colors.brandPrimary : colors.textMuted}
+            />
+            <Text
+              style={[
+                styles.segmentText,
+                viewMode === 'ORIGINS' && styles.segmentTextActive,
+              ]}
+            >
+              {locale === 'pt-BR' ? 'Mapa & Bairros' : 'Map & Areas'}
+            </Text>
+          </Pressable>
+        </View>
+      </View>
+
+      {viewMode === 'ORIGINS' ? (
+        <CustomerOriginsPanel />
+      ) : (
+        <FlatList
+          data={displayedCustomers}
+          keyExtractor={(item) => item.id}
+          renderItem={renderCustomer}
+          contentContainerStyle={styles.listContent}
+          showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={customersQuery.isRefetching}
+              onRefresh={() => {
+                void customersQuery.refetch();
+              }}
+              tintColor={colors.brandPrimary}
+            />
+          }
+          ListHeaderComponent={
+            <View style={styles.headerBlock}>
+              {/* Search Bar */}
+              <View style={styles.searchWrapper}>
+                <Search size={17} color={colors.textMuted} />
+                <TextInput
+                  value={searchText}
+                  onChangeText={setSearchText}
+                  placeholder={
+                    locale === 'pt-BR'
+                      ? 'Buscar por nome, telefone ou bairro...'
+                      : 'Search by name, phone or area...'
+                  }
+                  placeholderTextColor={colors.textMuted}
+                  style={styles.searchInput}
+                  autoCorrect={false}
+                />
+                {searchText.length > 0 ? (
+                  <Pressable onPress={() => setSearchText('')} hitSlop={8}>
+                    <X size={16} color={colors.textMuted} />
                   </Pressable>
                 ) : null}
-                <View style={styles.countBadge}>
-                  <View style={styles.countDot} />
-                  <Text style={styles.countText}>
-                    {allCustomers.length} {locale === 'pt-BR' ? 'ativos' : 'active'}
-                  </Text>
-                </View>
               </View>
-            </View>
 
-            {/* Search Bar */}
-            <View style={styles.searchWrapper}>
-              <Search size={17} color={colors.textMuted} />
-              <TextInput
-                value={searchText}
-                onChangeText={setSearchText}
-                placeholder={
-                  locale === 'pt-BR'
-                    ? 'Buscar por telefone ou nome...'
-                    : 'Search by phone or name...'
-                }
-                placeholderTextColor={colors.textMuted}
-                style={styles.searchInput}
-                autoCorrect={false}
-              />
-              {searchText.length > 0 ? (
-                <Pressable onPress={() => setSearchText('')} hitSlop={8}>
-                  <X size={16} color={colors.textMuted} />
-                </Pressable>
-              ) : null}
+              {/* Quick Filter Pills */}
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.filterRow}
+              >
+                {(
+                  [
+                    { key: 'ALL', label: locale === 'pt-BR' ? 'Todos' : 'All' },
+                    { key: 'RECENT', label: locale === 'pt-BR' ? 'Recentes' : 'Recent' },
+                    { key: 'WITH_NOTES', label: locale === 'pt-BR' ? 'Com obs.' : 'With notes' },
+                  ] as const
+                ).map((chip) => {
+                  const active = filter === chip.key;
+                  return (
+                    <Pressable
+                      key={chip.key}
+                      onPress={() => setFilter(chip.key)}
+                      style={[styles.filterPill, active && styles.filterPillActive]}
+                    >
+                      <Text style={[styles.filterText, active && styles.filterTextActive]}>
+                        {chip.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
             </View>
-
-            {/* Quick Filter Pills */}
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.filterRow}
-            >
-              {(
-                [
-                  { key: 'ALL', label: locale === 'pt-BR' ? 'Todos' : 'All' },
-                  { key: 'RECENT', label: locale === 'pt-BR' ? 'Recentes' : 'Recent' },
-                  { key: 'WITH_NOTES', label: locale === 'pt-BR' ? 'Com obs.' : 'With notes' },
-                ] as const
-              ).map((chip) => {
-                const active = filter === chip.key;
-                return (
-                  <Pressable
-                    key={chip.key}
-                    onPress={() => setFilter(chip.key)}
-                    style={[styles.filterPill, active && styles.filterPillActive]}
-                  >
-                    <Text style={[styles.filterText, active && styles.filterTextActive]}>
-                      {chip.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-          </View>
-        }
-        ListEmptyComponent={
-          customersQuery.isLoading ? (
-            <View style={styles.centerBox}>
-              <ActivityIndicator size="large" color={colors.brandPrimary} />
-              <Text style={styles.centerSub}>{t.common.loading}</Text>
-            </View>
-          ) : customersQuery.isError ? (
-            <View style={styles.centerBox}>
-              <Text style={styles.errorTitle}>
-                {locale === 'pt-BR'
-                  ? 'Não foi possível carregar os clientes'
-                  : 'Unable to load customers'}
-              </Text>
-              <Button
-                label={t.common.retry}
-                variant="secondary"
-                fullWidth={false}
-                onPress={() => void customersQuery.refetch()}
-              />
-            </View>
-          ) : (
-            <View style={styles.centerBox}>
-              <View style={styles.emptyIconCircle}>
-                <Users size={24} color={colors.brandPrimary} />
+          }
+          ListEmptyComponent={
+            customersQuery.isLoading ? (
+              <View style={styles.centerBox}>
+                <ActivityIndicator size="large" color={colors.brandPrimary} />
+                <Text style={styles.centerSub}>{t.common.loading}</Text>
               </View>
-              <Text style={styles.emptyTitle}>
-                {trimmedQuery
-                  ? locale === 'pt-BR'
-                    ? 'Nenhum cliente encontrado'
-                    : 'No customers found'
-                  : locale === 'pt-BR'
-                    ? 'Nenhum cliente cadastrado ainda'
-                    : 'No customers yet'}
-              </Text>
-              <Text style={styles.centerSub}>
-                {locale === 'pt-BR'
-                  ? 'Toque em "+ Novo Cliente" para cadastrar ou importe direto da agenda do celular.'
-                  : 'Tap "+ New Customer" to register or import directly from your phone contacts.'}
-              </Text>
-              {!trimmedQuery && Platform.OS !== 'web' ? (
+            ) : customersQuery.isError ? (
+              <View style={styles.centerBox}>
+                <Text style={styles.errorTitle}>
+                  {locale === 'pt-BR'
+                    ? 'Não foi possível carregar os clientes'
+                    : 'Unable to load customers'}
+                </Text>
                 <Button
-                  label={locale === 'pt-BR' ? 'Importar da Agenda' : 'Import Contacts'}
+                  label={t.common.retry}
                   variant="secondary"
                   fullWidth={false}
-                  disabled={isReadOnly}
-                  icon={<BookUser size={16} color={colors.brandPrimary} />}
-                  onPress={() => setImportModalVisible(true)}
+                  onPress={() => void customersQuery.refetch()}
                 />
-              ) : null}
-            </View>
-          )
-        }
-      />
+              </View>
+            ) : (
+              <View style={styles.centerBox}>
+                <View style={styles.emptyIconCircle}>
+                  <Users size={24} color={colors.brandPrimary} />
+                </View>
+                <Text style={styles.emptyTitle}>
+                  {trimmedQuery
+                    ? locale === 'pt-BR'
+                      ? 'Nenhum cliente encontrado'
+                      : 'No customers found'
+                    : locale === 'pt-BR'
+                      ? 'Nenhum cliente cadastrado ainda'
+                      : 'No customers yet'}
+                </Text>
+                <Text style={styles.centerSub}>
+                  {locale === 'pt-BR'
+                    ? 'Toque em "+ Novo Cliente" para cadastrar ou importe direto da agenda do celular.'
+                    : 'Tap "+ New Customer" to register or import directly from your phone contacts.'}
+                </Text>
+                {!trimmedQuery && Platform.OS !== 'web' ? (
+                  <Button
+                    label={locale === 'pt-BR' ? 'Importar da Agenda' : 'Import Contacts'}
+                    variant="secondary"
+                    fullWidth={false}
+                    disabled={isReadOnly}
+                    icon={<BookUser size={16} color={colors.brandPrimary} />}
+                    onPress={() => setImportModalVisible(true)}
+                  />
+                ) : null}
+              </View>
+            )
+          }
+        />
+      )}
 
-      {/* Floating Action Button: + Novo Cliente */}
-      <Pressable
-        disabled={isReadOnly}
-        onPress={openCreateModal}
-        style={({ pressed }) => [
-          styles.fab,
-          pressed && !isReadOnly && styles.fabPressed,
-          isReadOnly && { opacity: 0.42 },
-        ]}
-        accessibilityState={{ disabled: isReadOnly }}
-      >
-        <UserPlus size={17} color={colors.textOnDark} strokeWidth={2.3} />
-        <Text style={styles.fabText}>
-          {locale === 'pt-BR' ? '+ Novo Cliente' : '+ New Customer'}
-        </Text>
-      </Pressable>
+      {/* Floating Action Button: + Novo Cliente (List view) */}
+      {viewMode === 'LIST' ? (
+        <Pressable
+          disabled={isReadOnly}
+          onPress={openCreateModal}
+          style={({ pressed }) => [
+            styles.fab,
+            pressed && !isReadOnly && styles.fabPressed,
+            isReadOnly && { opacity: 0.42 },
+          ]}
+          accessibilityState={{ disabled: isReadOnly }}
+        >
+          <UserPlus size={17} color={colors.textOnDark} strokeWidth={2.3} />
+          <Text style={styles.fabText}>
+            {locale === 'pt-BR' ? '+ Novo Cliente' : '+ New Customer'}
+          </Text>
+        </Pressable>
+      ) : null}
 
       <CustomerFormModal
         visible={modalVisible}
@@ -386,9 +445,51 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: colors.bgCanvas,
   },
-  listContent: {
+  pinnedHeader: {
     paddingHorizontal: spacing.lg,
     paddingTop: spacing.md,
+    paddingBottom: spacing.sm,
+    gap: 12,
+    backgroundColor: colors.bgCanvas,
+  },
+  segmentRow: {
+    flexDirection: 'row',
+    backgroundColor: colors.bgSubtle,
+    borderRadius: radius.lg,
+    padding: 3,
+    gap: 4,
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
+  },
+  segmentBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 8,
+    borderRadius: radius.md,
+  },
+  segmentBtnActive: {
+    backgroundColor: colors.bgSurface,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.08,
+    shadowRadius: 3,
+    elevation: 2,
+  },
+  segmentText: {
+    fontFamily: fonts.bodyMedium,
+    fontSize: 12.5,
+    color: colors.textMuted,
+  },
+  segmentTextActive: {
+    fontFamily: fonts.bodySemiBold,
+    color: colors.textPrimary,
+  },
+  listContent: {
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.xs,
     paddingBottom: 96,
     gap: 10,
   },

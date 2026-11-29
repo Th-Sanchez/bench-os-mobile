@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
   Modal,
@@ -12,7 +13,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { BookUser, FileText, Phone, StickyNote, Trash2, User, X } from 'lucide-react-native';
+import { BookUser, FileText, MapPin, Phone, StickyNote, Trash2, User, X } from 'lucide-react-native';
 import { customersApi } from '@/api/endpoints';
 import { ApiError } from '@/api/http';
 import { useAuth } from '@/auth/AuthProvider';
@@ -23,6 +24,7 @@ import { useKeyboardVisible } from '@/hooks/useKeyboardVisible';
 import { useI18n } from '@/i18n/I18nProvider';
 import { colors, fonts, radius, spacing } from '@/theme/tokens';
 import type { CustomerResponse } from '@/types/api';
+import { lookupViaCep, maskCepBR } from '@/utils/address';
 import { maskCpfCnpj, maskPhoneBR, unmaskCpfCnpj, unmaskDigits } from '@/utils/masks';
 
 interface CustomerFormModalProps {
@@ -73,9 +75,33 @@ function CustomerFormBody({
   const [document, setDocument] = useState(
     customer?.document ? maskCpfCnpj(customer.document) : ''
   );
+  const [zipCode, setZipCode] = useState(customer?.zipCode ? maskCepBR(customer.zipCode) : '');
+  const [street, setStreet] = useState(customer?.street ?? '');
+  const [streetNumber, setStreetNumber] = useState(customer?.streetNumber ?? '');
+  const [neighborhood, setNeighborhood] = useState(customer?.neighborhood ?? '');
+  const [city, setCity] = useState(customer?.city ?? '');
+  const [stateUf, setStateUf] = useState(customer?.state ?? '');
+  const [lookingUpCep, setLookingUpCep] = useState(false);
   const [notes, setNotes] = useState(customer?.notes ?? '');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [contactsPickerOpen, setContactsPickerOpen] = useState(false);
+
+  const handleCepChange = async (rawVal: string) => {
+    const masked = maskCepBR(rawVal);
+    setZipCode(masked);
+    const digits = unmaskDigits(masked);
+    if (digits.length === 8) {
+      setLookingUpCep(true);
+      const res = await lookupViaCep(digits);
+      setLookingUpCep(false);
+      if (res) {
+        if (res.street) setStreet(res.street);
+        if (res.neighborhood) setNeighborhood(res.neighborhood);
+        if (res.city) setCity(res.city);
+        if (res.state) setStateUf(res.state);
+      }
+    }
+  };
 
   const saveMutation = useMutation({
     mutationFn: () => {
@@ -84,6 +110,12 @@ function CustomerFormBody({
         phone: unmaskDigits(phone),
         document: unmaskCpfCnpj(document) || undefined,
         notes: notes.trim() || undefined,
+        zipCode: unmaskDigits(zipCode) || undefined,
+        street: street.trim() || undefined,
+        streetNumber: streetNumber.trim() || undefined,
+        neighborhood: neighborhood.trim() || undefined,
+        city: city.trim() || undefined,
+        state: stateUf.trim().toUpperCase().slice(0, 2) || undefined,
       };
       return customer
         ? customersApi.update(customer.id, payload)
@@ -91,6 +123,7 @@ function CustomerFormBody({
     },
     onSuccess: (saved) => {
       void queryClient.invalidateQueries({ queryKey: ['customers'] });
+      void queryClient.invalidateQueries({ queryKey: ['customer', saved.id] });
       onSaved?.(saved);
       onClose();
     },
@@ -237,6 +270,94 @@ function CustomerFormBody({
           leftIcon={<FileText size={16} color={colors.textMuted} />}
         />
 
+        {/* Optional Address Section */}
+        <View style={styles.addressCard}>
+          <View style={styles.addressHeader}>
+            <View style={styles.addressTitleRow}>
+              <MapPin size={14} color={colors.brandPrimary} />
+              <Text style={styles.addressTitle}>
+                {locale === 'pt-BR'
+                  ? 'ENDEREÇO / BAIRRO (OPCIONAL)'
+                  : 'ADDRESS / ORIGIN (OPTIONAL)'}
+              </Text>
+            </View>
+            {lookingUpCep ? <ActivityIndicator size="small" color={colors.brandPrimary} /> : null}
+          </View>
+
+          <View style={styles.addressRow}>
+            <View style={{ flex: 4 }}>
+              <TextField
+                label="CEP"
+                placeholder="00000-000"
+                value={zipCode}
+                onChangeText={(val) => void handleCepChange(val)}
+                keyboardType="number-pad"
+                maxLength={9}
+                mono
+              />
+            </View>
+            <View style={{ flex: 6 }}>
+              <TextField
+                label={locale === 'pt-BR' ? 'Bairro' : 'Neighborhood'}
+                placeholder={locale === 'pt-BR' ? 'Ex: Centro, Moema' : 'Neighborhood'}
+                value={neighborhood}
+                onChangeText={setNeighborhood}
+                autoCapitalize="words"
+                maxLength={100}
+              />
+            </View>
+          </View>
+
+          <View style={styles.addressRow}>
+            <View style={{ flex: 7 }}>
+              <TextField
+                label={locale === 'pt-BR' ? 'Rua / Avenida' : 'Street'}
+                placeholder={locale === 'pt-BR' ? 'Rua das Flores' : 'Street name'}
+                value={street}
+                onChangeText={setStreet}
+                autoCapitalize="words"
+                maxLength={160}
+              />
+            </View>
+            <View style={{ flex: 3 }}>
+              <TextField
+                label={locale === 'pt-BR' ? 'Nº' : 'No.'}
+                placeholder="123"
+                value={streetNumber}
+                onChangeText={setStreetNumber}
+                maxLength={24}
+                mono
+              />
+            </View>
+          </View>
+
+          <View style={styles.addressRow}>
+            <View style={{ flex: 7 }}>
+              <TextField
+                label={locale === 'pt-BR' ? 'Cidade' : 'City'}
+                placeholder="São Paulo"
+                value={city}
+                onChangeText={setCity}
+                autoCapitalize="words"
+                maxLength={100}
+              />
+            </View>
+            <View style={{ flex: 3 }}>
+              <TextField
+                label="UF"
+                placeholder="SP"
+                value={stateUf}
+                onChangeText={(val) =>
+                  setStateUf(val.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 2))
+                }
+                autoCapitalize="characters"
+                maxLength={2}
+                mono
+              />
+            </View>
+          </View>
+        </View>
+
         <TextField
           label={locale === 'pt-BR' ? 'Observações (opcional)' : 'Notes (optional)'}
           placeholder={
@@ -357,5 +478,34 @@ const styles = StyleSheet.create({
     backgroundColor: colors.bgSurface,
     borderTopWidth: 1,
     borderTopColor: colors.borderSubtle,
+  },
+  addressCard: {
+    backgroundColor: colors.bgSurface,
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
+    borderRadius: radius.lg,
+    padding: 12,
+    gap: 12,
+  },
+  addressHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  addressTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  addressTitle: {
+    fontFamily: fonts.monoBold,
+    fontSize: 10.5,
+    letterSpacing: 0.5,
+    color: colors.textSecondary,
+  },
+  addressRow: {
+    flexDirection: 'row',
+    gap: 10,
   },
 });

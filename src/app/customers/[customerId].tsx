@@ -16,7 +16,9 @@ import {
   ArrowLeft,
   ChevronRight,
   ClipboardList,
+  ExternalLink,
   FileText,
+  MapPin,
   MessageCircle,
   Pencil,
   Plus,
@@ -36,6 +38,7 @@ import { useSubscriptionAccess } from '@/hooks/useSubscriptionAccess';
 import { useI18n } from '@/i18n/I18nProvider';
 import { colors, fonts, radius, spacing } from '@/theme/tokens';
 import type { ServiceOrderItemResponse, ServiceOrderResponse } from '@/types/api';
+import { buildGoogleMapsSearchUrl, formatCustomerFullAddress } from '@/utils/address';
 import { maskCpfCnpj } from '@/utils/masks';
 import {
   computeWarrantyInfo,
@@ -232,8 +235,39 @@ export default function CustomerDetailScreen() {
             </View>
           </View>
 
-          {customer.document || customer.notes ? (
+          {customer.document || customer.notes || formatCustomerFullAddress(customer) ? (
             <View style={styles.metaDetailsBox}>
+              {formatCustomerFullAddress(customer) ? (
+                <Pressable
+                  onPress={() => {
+                    const mapsUrl = buildGoogleMapsSearchUrl(customer);
+                    if (mapsUrl) void Linking.openURL(mapsUrl);
+                  }}
+                  style={({ pressed }) => [
+                    styles.addressLinkRow,
+                    pressed && styles.addressLinkRowPressed,
+                  ]}
+                  accessibilityRole="link"
+                  accessibilityLabel={
+                    locale === 'pt-BR'
+                      ? `Abrir endereço no Google Maps: ${formatCustomerFullAddress(customer)}`
+                      : `Open address in Google Maps: ${formatCustomerFullAddress(customer)}`
+                  }
+                >
+                  <View style={styles.addressIconBadge}>
+                    <MapPin size={14} color={colors.brandPrimary} />
+                  </View>
+                  <Text style={styles.addressLinkText} numberOfLines={2}>
+                    {formatCustomerFullAddress(customer)}
+                  </Text>
+                  <View style={styles.addressActionPill}>
+                    <Text style={styles.addressActionText}>
+                      {locale === 'pt-BR' ? 'Mapa' : 'Map'}
+                    </Text>
+                    <ExternalLink size={11} color={colors.brandPrimary} />
+                  </View>
+                </Pressable>
+              ) : null}
               {customer.document ? (
                 <View style={styles.metaDetailRow}>
                   <FileText size={13} color={colors.textMuted} />
@@ -698,6 +732,52 @@ const styles = StyleSheet.create({
     fontFamily: fonts.bodyRegular,
     fontSize: 12.5,
     color: colors.textSecondary,
+  },
+  addressLinkRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: colors.brandPrimarySoft,
+    borderWidth: 1,
+    borderColor: colors.brandPrimaryBorder,
+    borderRadius: radius.md,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  addressLinkRowPressed: {
+    opacity: 0.78,
+    borderColor: colors.brandPrimary,
+  },
+  addressIconBadge: {
+    width: 26,
+    height: 26,
+    borderRadius: radius.pill,
+    backgroundColor: colors.bgSurface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  addressLinkText: {
+    flex: 1,
+    fontFamily: fonts.bodyMedium,
+    fontSize: 12.5,
+    lineHeight: 17,
+    color: colors.textPrimary,
+  },
+  addressActionPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: colors.bgSurface,
+    borderWidth: 1,
+    borderColor: colors.brandPrimaryBorder,
+    borderRadius: radius.pill,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  addressActionText: {
+    fontFamily: fonts.bodySemiBold,
+    fontSize: 11,
+    color: colors.brandPrimary,
   },
   quickActionsRow: {
     flexDirection: 'row',
