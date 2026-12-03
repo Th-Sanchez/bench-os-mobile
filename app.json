@@ -60,6 +60,7 @@
         }
       ],
       "./plugins/withGoogleServicesEnv",
+      "./plugins/withAndroidTls13",
       [
         "./plugins/withSentrySafeUpload",
         {
