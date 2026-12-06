@@ -224,6 +224,7 @@ export interface CustomerResponse {
   zipCode: string | null;
   street: string | null;
   streetNumber: string | null;
+  addressComplement: string | null;
   neighborhood: string | null;
   city: string | null;
   state: string | null;
@@ -240,6 +241,7 @@ export interface UpsertCustomerRequest {
   zipCode?: string;
   street?: string;
   streetNumber?: string;
+  addressComplement?: string;
   neighborhood?: string;
   city?: string;
   state?: string;

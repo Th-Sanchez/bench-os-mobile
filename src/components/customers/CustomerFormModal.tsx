@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
+  Linking,
   Modal,
   Platform,
   Pressable,
@@ -22,10 +23,12 @@ import { Button } from '@/components/ui/Button';
 import { TextField } from '@/components/ui/TextField';
 import { useKeyboardVisible } from '@/hooks/useKeyboardVisible';
 import { useI18n } from '@/i18n/I18nProvider';
+import { captureHandledException } from '@/observability/sentry';
 import { colors, fonts, radius, spacing } from '@/theme/tokens';
 import type { CustomerResponse } from '@/types/api';
 import { lookupViaCep, maskCepBR } from '@/utils/address';
 import { maskCpfCnpj, maskPhoneBR, unmaskCpfCnpj, unmaskDigits } from '@/utils/masks';
+import { pickSingleDeviceContact } from '@/utils/phoneContacts';
 
 interface CustomerFormModalProps {
   visible: boolean;
@@ -78,6 +81,7 @@ function CustomerFormBody({
   const [zipCode, setZipCode] = useState(customer?.zipCode ? maskCepBR(customer.zipCode) : '');
   const [street, setStreet] = useState(customer?.street ?? '');
   const [streetNumber, setStreetNumber] = useState(customer?.streetNumber ?? '');
+  const [addressComplement, setAddressComplement] = useState(customer?.addressComplement ?? '');
   const [neighborhood, setNeighborhood] = useState(customer?.neighborhood ?? '');
   const [city, setCity] = useState(customer?.city ?? '');
   const [stateUf, setStateUf] = useState(customer?.state ?? '');
@@ -85,6 +89,81 @@ function CustomerFormBody({
   const [notes, setNotes] = useState(customer?.notes ?? '');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [contactsPickerOpen, setContactsPickerOpen] = useState(false);
+  const [pickingContact, setPickingContact] = useState(false);
+
+  const handleImportFromPhoneContacts = async () => {
+    if (pickingContact) return;
+    setPickingContact(true);
+    try {
+      const res = await pickSingleDeviceContact();
+      if (res.status === 'cancelled') {
+        return;
+      }
+      if (res.status === 'unsupported') {
+        setContactsPickerOpen(true);
+        return;
+      }
+      if (res.status === 'denied') {
+        Alert.alert(
+          locale === 'pt-BR' ? 'Permissão de contatos negada' : 'Contacts permission denied',
+          locale === 'pt-BR'
+            ? 'Libere o acesso aos contatos nos Ajustes para importar nome e telefone do cliente.'
+            : 'Allow contacts access in Settings to import customer name and phone.',
+          res.canAskAgain
+            ? [{ text: 'OK' }]
+            : [
+                { text: locale === 'pt-BR' ? 'Cancelar' : 'Cancel', style: 'cancel' },
+                {
+                  text: locale === 'pt-BR' ? 'Abrir Ajustes' : 'Open Settings',
+                  onPress: () => void Linking.openSettings(),
+                },
+              ]
+        );
+        return;
+      }
+      if (res.status === 'no_phone') {
+        Alert.alert(
+          res.name || (locale === 'pt-BR' ? 'Contato sem telefone' : 'No phone number'),
+          locale === 'pt-BR'
+            ? 'Este contato não possui um número de telefone válido.'
+            : 'This contact does not have a valid phone number.'
+        );
+        return;
+      }
+
+      const entry = res.contact;
+      if (entry.phones.length === 1) {
+        setErrorMsg(null);
+        setName(entry.name);
+        setPhone(maskPhoneBR(entry.phones[0].normalized));
+        return;
+      }
+
+      Alert.alert(
+        entry.name,
+        locale === 'pt-BR' ? 'Escolha qual telefone usar:' : 'Choose a phone number:',
+        [
+          ...entry.phones.map((p) => ({
+            text: p.label ? `${p.formatted} (${p.label})` : p.formatted,
+            onPress: () => {
+              setErrorMsg(null);
+              setName(entry.name);
+              setPhone(maskPhoneBR(p.normalized));
+            },
+          })),
+          { text: locale === 'pt-BR' ? 'Cancelar' : 'Cancel', style: 'cancel' },
+        ]
+      );
+    } catch (err) {
+      captureHandledException(
+        err,
+        { feature: 'phone_contacts', stage: 'customer_form_picker' }
+      );
+      setContactsPickerOpen(true);
+    } finally {
+      setPickingContact(false);
+    }
+  };
 
   const handleCepChange = async (rawVal: string) => {
     const masked = maskCepBR(rawVal);
@@ -113,6 +192,7 @@ function CustomerFormBody({
         zipCode: unmaskDigits(zipCode) || undefined,
         street: street.trim() || undefined,
         streetNumber: streetNumber.trim() || undefined,
+        addressComplement: addressComplement.trim() || undefined,
         neighborhood: neighborhood.trim() || undefined,
         city: city.trim() || undefined,
         state: stateUf.trim().toUpperCase().slice(0, 2) || undefined,
@@ -233,7 +313,8 @@ function CustomerFormBody({
           <Button
             label={locale === 'pt-BR' ? 'Importar da agenda do celular' : 'Import from phone contacts'}
             variant="secondary"
-            onPress={() => setContactsPickerOpen(true)}
+            loading={pickingContact}
+            onPress={() => void handleImportFromPhoneContacts()}
             icon={<BookUser size={16} color={colors.brandPrimary} />}
           />
         ) : null}
@@ -330,6 +411,17 @@ function CustomerFormBody({
               />
             </View>
           </View>
+
+          <TextField
+            label={locale === 'pt-BR' ? 'Complemento (opcional)' : 'Complement / Apt (optional)'}
+            placeholder={
+              locale === 'pt-BR' ? 'Ex: Apto 42, Bloco B, Fundos...' : 'e.g. Apt 4B, Suite 200...'
+            }
+            value={addressComplement}
+            onChangeText={setAddressComplement}
+            autoCapitalize="sentences"
+            maxLength={120}
+          />
 
           <View style={styles.addressRow}>
             <View style={{ flex: 7 }}>
