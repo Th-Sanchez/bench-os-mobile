@@ -47,6 +47,7 @@ export interface AddressLike {
   zipCode?: string | null;
   street?: string | null;
   streetNumber?: string | null;
+  addressComplement?: string | null;
   neighborhood?: string | null;
   city?: string | null;
   state?: string | null;
@@ -64,11 +65,16 @@ export function formatCustomerShortLocation(addr: AddressLike): string | null {
 }
 
 export function formatCustomerFullAddress(addr: AddressLike): string | null {
-  const line1 = addr.street
+  const streetBase = addr.street
     ? addr.streetNumber
       ? `${addr.street}, ${addr.streetNumber}`
       : addr.street
     : null;
+  const line1 = streetBase
+    ? addr.addressComplement
+      ? `${streetBase} - ${addr.addressComplement}`
+      : streetBase
+    : addr.addressComplement || null;
   const line2 = formatCustomerShortLocation(addr);
   const cep = addr.zipCode ? `CEP ${maskCepBR(addr.zipCode)}` : null;
   const combined = [line1, line2, cep].filter(Boolean);
@@ -76,7 +82,14 @@ export function formatCustomerFullAddress(addr: AddressLike): string | null {
 }
 
 export function buildGoogleMapsSearchUrl(addr: AddressLike): string | null {
-  const query = formatCustomerFullAddress(addr);
+  const streetLine = addr.street
+    ? addr.streetNumber
+      ? `${addr.street}, ${addr.streetNumber}`
+      : addr.street
+    : null;
+  const locationLine = formatCustomerShortLocation(addr);
+  const cep = addr.zipCode ? `CEP ${maskCepBR(addr.zipCode)}` : null;
+  const query = [streetLine, locationLine, cep].filter(Boolean).join(', ');
   if (!query) return null;
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
 }

@@ -81,6 +81,7 @@ function CustomerFormBody({
   const [zipCode, setZipCode] = useState(customer?.zipCode ? maskCepBR(customer.zipCode) : '');
   const [street, setStreet] = useState(customer?.street ?? '');
   const [streetNumber, setStreetNumber] = useState(customer?.streetNumber ?? '');
+  const [addressComplement, setAddressComplement] = useState(customer?.addressComplement ?? '');
   const [neighborhood, setNeighborhood] = useState(customer?.neighborhood ?? '');
   const [city, setCity] = useState(customer?.city ?? '');
   const [stateUf, setStateUf] = useState(customer?.state ?? '');
@@ -191,6 +192,7 @@ function CustomerFormBody({
         zipCode: unmaskDigits(zipCode) || undefined,
         street: street.trim() || undefined,
         streetNumber: streetNumber.trim() || undefined,
+        addressComplement: addressComplement.trim() || undefined,
         neighborhood: neighborhood.trim() || undefined,
         city: city.trim() || undefined,
         state: stateUf.trim().toUpperCase().slice(0, 2) || undefined,
@@ -409,6 +411,17 @@ function CustomerFormBody({
               />
             </View>
           </View>
+
+          <TextField
+            label={locale === 'pt-BR' ? 'Complemento (opcional)' : 'Complement / Apt (optional)'}
+            placeholder={
+              locale === 'pt-BR' ? 'Ex: Apto 42, Bloco B, Fundos...' : 'e.g. Apt 4B, Suite 200...'
+            }
+            value={addressComplement}
+            onChangeText={setAddressComplement}
+            autoCapitalize="sentences"
+            maxLength={120}
+          />
 
           <View style={styles.addressRow}>
             <View style={{ flex: 7 }}>
