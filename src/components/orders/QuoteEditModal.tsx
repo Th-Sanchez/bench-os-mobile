@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -12,7 +12,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Layers, Package, Plus, Sparkles, Star, Trash2, TrendingUp, X } from 'lucide-react-native';
+import { Layers, Minus, Package, Plus, Sparkles, Star, Trash2, TrendingUp, X } from 'lucide-react-native';
 import { ordersApi, partsCatalogApi, tenantSettingsApi } from '@/api/endpoints';
 import { ApiError } from '@/api/http';
 import { PartsCatalogModal } from '@/components/settings/PartsCatalogModal';
@@ -24,6 +24,7 @@ import { colors, fonts, radius, spacing } from '@/theme/tokens';
 import type {
   PartCatalogResponse,
   QuoteOptionRequest,
+  QuotePartRequest,
   ServiceOrderItemResponse,
 } from '@/types/api';
 import {
@@ -159,7 +160,27 @@ function QuoteEditBody({
   const [warrantyInput, setWarrantyInput] = useState(
     item.warrantyDays > 0 ? String(item.warrantyDays) : ''
   );
-  const [appliedParts, setAppliedParts] = useState<PartCatalogResponse[]>([]);
+
+  type QuotePartDraft = {
+    localId: string;
+    partCatalogId: string | null;
+    name: string;
+    quantity: number;
+    unitPriceInput: string;
+    unitCostInput: string;
+  };
+
+  const nextPartIdRef = useRef(0);
+  const [quotePartDrafts, setQuotePartDrafts] = useState<QuotePartDraft[]>(() =>
+    (item.quoteParts ?? []).map((p, idx) => ({
+      localId: `saved-${idx}`,
+      partCatalogId: p.partCatalogId ?? null,
+      name: p.name,
+      quantity: Math.max(1, p.quantity),
+      unitPriceInput: formatCurrencyInput(p.unitPrice),
+      unitCostInput: formatCurrencyInput(p.unitCost),
+    }))
+  );
   const [showAllParts, setShowAllParts] = useState(false);
   const [catalogModalOpen, setCatalogModalOpen] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -303,8 +324,26 @@ function QuoteEditBody({
   const hiddenOtherCount = Math.max(0, allPartsSorted.length - matchingParts.length);
 
   const labor = parseCurrencyBRL(laborInput);
-  const parts = parseCurrencyBRL(partsInput);
-  const partsActual = parseCurrencyBRL(partsActualInput);
+  const hasItemizedParts = quotePartDrafts.length > 0;
+  const itemizedPartsTotal = useMemo(() => {
+    const sum = quotePartDrafts.reduce(
+      (acc, d) => acc + d.quantity * parseCurrencyBRL(d.unitPriceInput),
+      0
+    );
+    return Math.round(sum * 100) / 100;
+  }, [quotePartDrafts]);
+  const itemizedPartsActual = useMemo(() => {
+    const sum = quotePartDrafts.reduce(
+      (acc, d) => acc + d.quantity * parseCurrencyBRL(d.unitCostInput),
+      0
+    );
+    return Math.round(sum * 100) / 100;
+  }, [quotePartDrafts]);
+
+  const parts = hasItemizedParts ? itemizedPartsTotal : parseCurrencyBRL(partsInput);
+  const partsActual = hasItemizedParts
+    ? itemizedPartsActual
+    : parseCurrencyBRL(partsActualInput);
   const discount = parseCurrencyBRL(discountInput);
   const computedTotal = Math.round((labor + parts - discount) * 100) / 100;
   const estimatedNetProfit = Math.round((computedTotal - partsActual) * 100) / 100;
@@ -313,39 +352,116 @@ function QuoteEditBody({
 
   const diagnosisPrefix = locale === 'pt-BR' ? 'Troca de' : 'Replace';
 
-  const handleApplyPart = (part: PartCatalogResponse) => {
-    const nextPartsPrice = Math.max(0, Math.round((parts + Number(part.suggestedPrice)) * 100) / 100);
-    const nextPartsCost = Math.max(0, Math.round((partsActual + Number(part.averageCost)) * 100) / 100);
+  const makeLocalPartId = () => {
+    nextPartIdRef.current += 1;
+    return `part-${nextPartIdRef.current}`;
+  };
 
-    setPartsInput(formatCurrencyInput(nextPartsPrice));
-    setPartsActualInput(formatCurrencyInput(nextPartsCost));
-    setAppliedParts((prev) => [...prev, part]);
-
-    // Append part name to technical diagnosis if not already mentioned
+  const appendPartNameToDiagnosis = (partName: string) => {
+    const trimmedName = partName.trim();
+    if (!trimmedName) return;
     setDiagnosis((prev) => {
       const trimmed = prev.trim();
-      if (trimmed.toLowerCase().includes(part.name.toLowerCase())) {
+      if (trimmed.toLowerCase().includes(trimmedName.toLowerCase())) {
         return prev;
       }
-      return trimmed ? `${trimmed} + ${part.name}` : `${diagnosisPrefix} ${part.name}`;
+      return trimmed ? `${trimmed} + ${trimmedName}` : `${diagnosisPrefix} ${trimmedName}`;
     });
   };
 
-  const handleRemoveAppliedPart = (indexToRemove: number) => {
-    const removed = appliedParts[indexToRemove];
-    if (!removed) return;
-    const nextApplied = appliedParts.filter((_, idx) => idx !== indexToRemove);
-    const nextPartsPrice = Math.max(0, Math.round((parts - Number(removed.suggestedPrice)) * 100) / 100);
-    const nextPartsCost = Math.max(0, Math.round((partsActual - Number(removed.averageCost)) * 100) / 100);
-    setPartsInput(formatCurrencyInput(nextPartsPrice));
-    setPartsActualInput(formatCurrencyInput(nextPartsCost));
-    setAppliedParts(nextApplied);
+  const handleApplyPart = (part: PartCatalogResponse) => {
+    setQuotePartDrafts((prev) => {
+      const existingIdx = prev.findIndex(
+        (d) =>
+          (d.partCatalogId && d.partCatalogId === part.id) ||
+          d.name.trim().toLowerCase() === part.name.trim().toLowerCase()
+      );
+      if (existingIdx >= 0) {
+        return prev.map((d, idx) =>
+          idx === existingIdx ? { ...d, quantity: Math.min(999, d.quantity + 1) } : d
+        );
+      }
 
-    const stillHasSamePart = nextApplied.some(
-      (part) => part.name.trim().toLowerCase() === removed.name.trim().toLowerCase()
+      const nextList: QuotePartDraft[] = [...prev];
+      const manualParts = parseCurrencyBRL(partsInput);
+      const manualActual = parseCurrencyBRL(partsActualInput);
+      if (prev.length === 0 && (manualParts > 0 || manualActual > 0)) {
+        nextList.push({
+          localId: makeLocalPartId(),
+          partCatalogId: null,
+          name: locale === 'pt-BR' ? 'Peças anteriores' : 'Previous parts',
+          quantity: 1,
+          unitPriceInput: partsInput || formatCurrencyInput(manualParts),
+          unitCostInput: partsActualInput || formatCurrencyInput(manualActual),
+        });
+      }
+
+      nextList.push({
+        localId: makeLocalPartId(),
+        partCatalogId: part.id,
+        name: part.name,
+        quantity: 1,
+        unitPriceInput: formatCurrencyInput(Number(part.suggestedPrice)),
+        unitCostInput: formatCurrencyInput(Number(part.averageCost)),
+      });
+      return nextList;
+    });
+
+    appendPartNameToDiagnosis(part.name);
+  };
+
+  const handleAddCustomPart = () => {
+    setQuotePartDrafts((prev) => {
+      const nextList: QuotePartDraft[] = [...prev];
+      const manualParts = parseCurrencyBRL(partsInput);
+      const manualActual = parseCurrencyBRL(partsActualInput);
+      if (prev.length === 0 && (manualParts > 0 || manualActual > 0)) {
+        nextList.push({
+          localId: makeLocalPartId(),
+          partCatalogId: null,
+          name: locale === 'pt-BR' ? 'Peças anteriores' : 'Previous parts',
+          quantity: 1,
+          unitPriceInput: partsInput || formatCurrencyInput(manualParts),
+          unitCostInput: partsActualInput || formatCurrencyInput(manualActual),
+        });
+      }
+      nextList.push({
+        localId: makeLocalPartId(),
+        partCatalogId: null,
+        name: '',
+        quantity: 1,
+        unitPriceInput: '',
+        unitCostInput: '',
+      });
+      return nextList;
+    });
+  };
+
+  const handleUpdateQuotePart = (localId: string, patch: Partial<QuotePartDraft>) => {
+    setQuotePartDrafts((prev) =>
+      prev.map((d) => (d.localId === localId ? { ...d, ...patch } : d))
     );
-    if (!stillHasSamePart) {
-      setDiagnosis((prev) => removePartFromDiagnosis(prev, removed.name, diagnosisPrefix));
+  };
+
+  const handleRemoveQuotePart = (localId: string) => {
+    const removed = quotePartDrafts.find((d) => d.localId === localId);
+    if (!removed) return;
+
+    const nextList = quotePartDrafts.filter((d) => d.localId !== localId);
+    setQuotePartDrafts(nextList);
+
+    if (nextList.length === 0) {
+      setPartsInput('0,00');
+      setPartsActualInput('0,00');
+    }
+
+    if (removed.name.trim()) {
+      const stillHasSamePart = nextList.some(
+        (d) => d.name.trim().toLowerCase() === removed.name.trim().toLowerCase()
+      );
+      if (!stillHasSamePart) {
+        setDiagnosis((prev) => removePartFromDiagnosis(prev, removed.name, diagnosisPrefix));
+      }
     }
   };
 
@@ -367,6 +483,17 @@ function QuoteEditBody({
       }
       const primaryOpt =
         quoteOptionsPayload.find((o) => o.recommended) ?? quoteOptionsPayload[0];
+
+      const quotePartsPayload: QuotePartRequest[] = primaryOpt
+        ? []
+        : quotePartDrafts.map((d) => ({
+            partCatalogId: d.partCatalogId,
+            name: d.name.trim(),
+            quantity: Math.max(1, d.quantity),
+            unitPrice: parseCurrencyBRL(d.unitPriceInput),
+            unitCost: parseCurrencyBRL(d.unitCostInput),
+          }));
+
       return ordersApi.updateQuote(orderId, item.id, {
         technicalDiagnosis: diagnosis.trim() || undefined,
         laborCost: primaryOpt ? primaryOpt.laborCost : labor,
@@ -375,6 +502,7 @@ function QuoteEditBody({
         discount: primaryOpt ? (primaryOpt.discount ?? 0) : discount,
         warrantyDays: primaryOpt ? (primaryOpt.warrantyDays ?? 90) : warrantyDays,
         quoteOptions: quoteOptionsPayload,
+        quoteParts: quotePartsPayload,
       });
     },
     onSuccess: () => {
@@ -392,7 +520,15 @@ function QuoteEditBody({
 
   const handleSave = () => {
     setErrorMsg(null);
-    if (computedTotal < 0) {
+    if (!multiOptionMode && quotePartDrafts.some((d) => !d.name.trim())) {
+      setErrorMsg(
+        locale === 'pt-BR'
+          ? 'Informe o nome de todas as peças adicionadas.'
+          : 'Enter a name for all added parts.'
+      );
+      return;
+    }
+    if (!multiOptionMode && computedTotal < 0) {
       setErrorMsg(
         locale === 'pt-BR'
           ? 'O desconto não pode ser maior que mão de obra + peças.'
@@ -525,6 +661,13 @@ function QuoteEditBody({
               {displayedParts.map((part) => {
                 const matchKind = classifyPartForAppliance(part, item.applianceType);
                 const isRelevant = matchKind === 'exact';
+                const inQuoteQty = quotePartDrafts
+                  .filter(
+                    (d) =>
+                      (d.partCatalogId && d.partCatalogId === part.id) ||
+                      d.name.trim().toLowerCase() === part.name.trim().toLowerCase()
+                  )
+                  .reduce((sum, d) => sum + d.quantity, 0);
                 return (
                   <Pressable
                     key={part.id}
@@ -540,6 +683,11 @@ function QuoteEditBody({
                       <Text style={styles.partChipName} numberOfLines={1}>
                         {part.name}
                       </Text>
+                      {inQuoteQty > 0 ? (
+                        <View style={styles.partChipQtyBadge}>
+                          <Text style={styles.partChipQtyText}>×{inQuoteQty}</Text>
+                        </View>
+                      ) : null}
                     </View>
                     <Text style={styles.partChipPrice}>
                       {formatCurrency(part.suggestedPrice)}
@@ -553,22 +701,147 @@ function QuoteEditBody({
               })}
             </ScrollView>
           )}
-
-          {appliedParts.length > 0 ? (
-            <View style={styles.appliedWrap}>
-              {appliedParts.map((part, idx) => (
-                <View key={`${part.id}-${idx}`} style={styles.appliedTag}>
-                  <Text style={styles.appliedTagText}>
-                    {part.name} ({formatCurrency(part.suggestedPrice)})
-                  </Text>
-                  <Pressable onPress={() => handleRemoveAppliedPart(idx)} hitSlop={6}>
-                    <X size={12} color={colors.brandPrimary} />
-                  </Pressable>
-                </View>
-              ))}
-            </View>
-          ) : null}
         </View>
+
+        {!multiOptionMode ? (
+          <View style={styles.quotePartsCard}>
+            <View style={styles.quotePartsHeader}>
+              <View style={styles.quotePartsTitleWrap}>
+                <Text style={styles.catalogOverline}>
+                  {locale === 'pt-BR' ? 'PEÇAS DO ORÇAMENTO' : 'ITEMIZED PARTS'}
+                </Text>
+                {hasItemizedParts ? (
+                  <Text style={styles.quotePartsSubtotalHeader}>
+                    {formatCurrency(itemizedPartsTotal)}
+                  </Text>
+                ) : null}
+              </View>
+              <Pressable onPress={handleAddCustomPart} style={styles.addCustomPartBtn} hitSlop={6}>
+                <Plus size={12} color={colors.brandPrimary} strokeWidth={2.5} />
+                <Text style={styles.addCustomPartText}>
+                  {locale === 'pt-BR' ? 'Peça avulsa' : 'Custom part'}
+                </Text>
+              </Pressable>
+            </View>
+
+            {quotePartDrafts.length === 0 ? (
+              <Text style={styles.quotePartsHint}>
+                {locale === 'pt-BR'
+                  ? 'Toque nas peças do catálogo acima ou em "+ Peça avulsa" para registrar o valor individual de cada peça.'
+                  : 'Tap catalog parts above or "+ Custom part" to record individual part prices.'}
+              </Text>
+            ) : (
+              <View style={styles.quotePartsList}>
+                {quotePartDrafts.map((draft, idx) => {
+                  const lineTotal =
+                    Math.round(draft.quantity * parseCurrencyBRL(draft.unitPriceInput) * 100) / 100;
+                  return (
+                    <View key={draft.localId} style={styles.quotePartCard}>
+                      <View style={styles.quotePartTopRow}>
+                        <View style={{ flex: 1 }}>
+                          <TextField
+                            label={
+                              locale === 'pt-BR'
+                                ? `Peça #${idx + 1}`
+                                : `Part #${idx + 1}`
+                            }
+                            placeholder={
+                              locale === 'pt-BR'
+                                ? 'Ex: Magnetron, Fusível, Placa...'
+                                : 'Ex: Magnetron, Fuse, Board...'
+                            }
+                            value={draft.name}
+                            onChangeText={(val) =>
+                              handleUpdateQuotePart(draft.localId, { name: val })
+                            }
+                            maxLength={120}
+                          />
+                        </View>
+                        <Pressable
+                          onPress={() => handleRemoveQuotePart(draft.localId)}
+                          style={styles.removePartBtn}
+                          hitSlop={8}
+                        >
+                          <Trash2 size={16} color={colors.danger} />
+                        </Pressable>
+                      </View>
+
+                      <View style={styles.quotePartBottomRow}>
+                        <View style={styles.qtyGroup}>
+                          <Text style={styles.qtyLabel}>
+                            {locale === 'pt-BR' ? 'Qtd' : 'Qty'}
+                          </Text>
+                          <View style={styles.qtyStepper}>
+                            <Pressable
+                              onPress={() =>
+                                handleUpdateQuotePart(draft.localId, {
+                                  quantity: Math.max(1, draft.quantity - 1),
+                                })
+                              }
+                              style={styles.qtyStepBtn}
+                              hitSlop={4}
+                            >
+                              <Minus size={13} color={colors.textPrimary} />
+                            </Pressable>
+                            <Text style={styles.qtyValue}>{draft.quantity}</Text>
+                            <Pressable
+                              onPress={() =>
+                                handleUpdateQuotePart(draft.localId, {
+                                  quantity: Math.min(999, draft.quantity + 1),
+                                })
+                              }
+                              style={styles.qtyStepBtn}
+                              hitSlop={4}
+                            >
+                              <Plus size={13} color={colors.textPrimary} />
+                            </Pressable>
+                          </View>
+                        </View>
+
+                        <View style={styles.quotePartMoneyCol}>
+                          <TextField
+                            label={locale === 'pt-BR' ? 'Valor (cliente)' : 'Unit price'}
+                            placeholder="0,00"
+                            value={draft.unitPriceInput}
+                            onChangeText={(val) =>
+                              handleUpdateQuotePart(draft.localId, {
+                                unitPriceInput: maskCurrencyBRL(val),
+                              })
+                            }
+                            keyboardType="number-pad"
+                            mono
+                          />
+                        </View>
+
+                        <View style={styles.quotePartMoneyCol}>
+                          <TextField
+                            label={locale === 'pt-BR' ? 'Custo (interno)' : 'Unit cost'}
+                            placeholder="0,00"
+                            value={draft.unitCostInput}
+                            onChangeText={(val) =>
+                              handleUpdateQuotePart(draft.localId, {
+                                unitCostInput: maskCurrencyBRL(val),
+                              })
+                            }
+                            keyboardType="number-pad"
+                            mono
+                          />
+                        </View>
+                      </View>
+
+                      {draft.quantity > 1 ? (
+                        <Text style={styles.quotePartLineTotal}>
+                          {locale === 'pt-BR' ? 'Subtotal da peça:' : 'Line total:'}{' '}
+                          {formatCurrency(lineTotal)}
+                        </Text>
+                      ) : null}
+                    </View>
+                  );
+                })}
+              </View>
+            )}
+          </View>
+        ) : null}
 
         <TextField
           label={locale === 'pt-BR' ? 'Diagnóstico técnico' : 'Technical diagnosis'}
@@ -586,51 +859,99 @@ function QuoteEditBody({
 
         {!multiOptionMode ? (
           <>
-            <View style={styles.row}>
-              <View style={styles.col}>
-                <TextField
-                  label={locale === 'pt-BR' ? 'Mão de obra (R$)' : 'Labor (R$)'}
-                  placeholder="0,00"
-                  value={laborInput}
-                  onChangeText={(val) => setLaborInput(maskCurrencyBRL(val))}
-                  keyboardType="number-pad"
-                  mono
-                />
-              </View>
-              <View style={styles.col}>
-                <TextField
-                  label={locale === 'pt-BR' ? 'Peças — Cliente (R$)' : 'Parts — Client (R$)'}
-                  placeholder="0,00"
-                  value={partsInput}
-                  onChangeText={(val) => setPartsInput(maskCurrencyBRL(val))}
-                  keyboardType="number-pad"
-                  mono
-                />
-              </View>
-            </View>
+            {hasItemizedParts ? (
+              <>
+                <View style={styles.row}>
+                  <View style={styles.col}>
+                    <TextField
+                      label={locale === 'pt-BR' ? 'Mão de obra (R$)' : 'Labor (R$)'}
+                      placeholder="0,00"
+                      value={laborInput}
+                      onChangeText={(val) => setLaborInput(maskCurrencyBRL(val))}
+                      keyboardType="number-pad"
+                      mono
+                    />
+                  </View>
+                  <View style={styles.col}>
+                    <TextField
+                      label={locale === 'pt-BR' ? 'Desconto (R$)' : 'Discount (R$)'}
+                      placeholder="0,00"
+                      value={discountInput}
+                      onChangeText={(val) => setDiscountInput(maskCurrencyBRL(val))}
+                      keyboardType="number-pad"
+                      mono
+                    />
+                  </View>
+                </View>
 
-            <View style={styles.row}>
-              <View style={styles.col}>
-                <TextField
-                  label={locale === 'pt-BR' ? 'Custo peças — Interno' : 'Actual parts cost'}
-                  placeholder="0,00"
-                  value={partsActualInput}
-                  onChangeText={(val) => setPartsActualInput(maskCurrencyBRL(val))}
-                  keyboardType="number-pad"
-                  mono
-                />
-              </View>
-              <View style={styles.col}>
-                <TextField
-                  label={locale === 'pt-BR' ? 'Desconto (R$)' : 'Discount (R$)'}
-                  placeholder="0,00"
-                  value={discountInput}
-                  onChangeText={(val) => setDiscountInput(maskCurrencyBRL(val))}
-                  keyboardType="number-pad"
-                  mono
-                />
-              </View>
-            </View>
+                <View style={styles.itemizedSummaryStrip}>
+                  <View style={styles.itemizedSummaryCol}>
+                    <Text style={styles.itemizedSummaryLabel}>
+                      {locale === 'pt-BR' ? 'Soma das peças (cliente)' : 'Parts sum (client)'}
+                    </Text>
+                    <Text style={styles.itemizedSummaryValue}>
+                      {formatCurrency(itemizedPartsTotal)}
+                    </Text>
+                  </View>
+                  <View style={styles.itemizedSummaryColRight}>
+                    <Text style={styles.itemizedSummaryLabel}>
+                      {locale === 'pt-BR' ? 'Custo real (interno)' : 'Actual cost (internal)'}
+                    </Text>
+                    <Text style={styles.itemizedSummaryCost}>
+                      {formatCurrency(itemizedPartsActual)}
+                    </Text>
+                  </View>
+                </View>
+              </>
+            ) : (
+              <>
+                <View style={styles.row}>
+                  <View style={styles.col}>
+                    <TextField
+                      label={locale === 'pt-BR' ? 'Mão de obra (R$)' : 'Labor (R$)'}
+                      placeholder="0,00"
+                      value={laborInput}
+                      onChangeText={(val) => setLaborInput(maskCurrencyBRL(val))}
+                      keyboardType="number-pad"
+                      mono
+                    />
+                  </View>
+                  <View style={styles.col}>
+                    <TextField
+                      label={locale === 'pt-BR' ? 'Peças — Cliente (R$)' : 'Parts — Client (R$)'}
+                      placeholder="0,00"
+                      value={partsInput}
+                      onChangeText={(val) => setPartsInput(maskCurrencyBRL(val))}
+                      keyboardType="number-pad"
+                      mono
+                    />
+                  </View>
+                </View>
+
+                <View style={styles.row}>
+                  <View style={styles.col}>
+                    <TextField
+                      label={locale === 'pt-BR' ? 'Custo peças — Interno' : 'Actual parts cost'}
+                      placeholder="0,00"
+                      value={partsActualInput}
+                      onChangeText={(val) => setPartsActualInput(maskCurrencyBRL(val))}
+                      keyboardType="number-pad"
+                      mono
+                    />
+                  </View>
+                  <View style={styles.col}>
+                    <TextField
+                      label={locale === 'pt-BR' ? 'Desconto (R$)' : 'Discount (R$)'}
+                      placeholder="0,00"
+                      value={discountInput}
+                      onChangeText={(val) => setDiscountInput(maskCurrencyBRL(val))}
+                      keyboardType="number-pad"
+                      mono
+                    />
+                  </View>
+                </View>
+              </>
+            )}
 
             <View style={styles.row}>
               <View style={styles.col}>
@@ -1069,24 +1390,173 @@ const styles = StyleSheet.create({
     fontSize: 10,
     color: colors.textMuted,
   },
-  appliedWrap: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
+  partChipQtyBadge: {
+    backgroundColor: colors.brandPrimary,
+    borderRadius: radius.pill,
+    paddingHorizontal: 5,
+    paddingVertical: 1,
   },
-  appliedTag: {
+  partChipQtyText: {
+    fontFamily: fonts.monoBold,
+    fontSize: 10,
+    color: colors.textOnDark,
+  },
+  quotePartsCard: {
+    backgroundColor: colors.bgSurface,
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
+    borderRadius: radius.lg,
+    padding: 12,
+    gap: 10,
+  },
+  quotePartsHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    backgroundColor: colors.brandPrimarySoft,
-    borderRadius: radius.pill,
-    paddingHorizontal: 9,
-    paddingVertical: 4,
+    justifyContent: 'space-between',
+    gap: 8,
   },
-  appliedTagText: {
+  quotePartsTitleWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flex: 1,
+  },
+  quotePartsSubtotalHeader: {
+    fontFamily: fonts.monoBold,
+    fontSize: 12,
+    color: colors.brandPrimary,
+  },
+  addCustomPartBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: colors.brandPrimarySoft,
+    borderWidth: 1,
+    borderColor: colors.brandPrimaryBorder,
+    borderRadius: radius.md,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  addCustomPartText: {
+    fontFamily: fonts.bodySemiBold,
+    fontSize: 11.5,
+    color: colors.brandPrimary,
+  },
+  quotePartsHint: {
+    fontFamily: fonts.bodyRegular,
+    fontSize: 12,
+    lineHeight: 17,
+    color: colors.textSecondary,
+  },
+  quotePartsList: {
+    gap: 10,
+  },
+  quotePartCard: {
+    backgroundColor: colors.bgCanvas,
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
+    borderRadius: radius.md,
+    padding: 10,
+    gap: 8,
+  },
+  quotePartTopRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: 8,
+  },
+  removePartBtn: {
+    width: 36,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radius.md,
+    backgroundColor: colors.dangerSoft,
+    borderWidth: 1,
+    borderColor: colors.dangerBorder,
+  },
+  quotePartBottomRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: 8,
+  },
+  qtyGroup: {
+    gap: 6,
+  },
+  qtyLabel: {
+    fontFamily: fonts.bodySemiBold,
+    fontSize: 12,
+    color: colors.textSecondary,
+  },
+  qtyStepper: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    height: 44,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
+    backgroundColor: colors.bgSurface,
+    paddingHorizontal: 4,
+    gap: 4,
+  },
+  qtyStepBtn: {
+    width: 26,
+    height: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radius.sm,
+    backgroundColor: colors.bgSubtle,
+  },
+  qtyValue: {
+    minWidth: 22,
+    textAlign: 'center',
+    fontFamily: fonts.monoBold,
+    fontSize: 13,
+    color: colors.textPrimary,
+  },
+  quotePartMoneyCol: {
+    flex: 1,
+  },
+  quotePartLineTotal: {
+    textAlign: 'right',
+    fontFamily: fonts.monoBold,
+    fontSize: 11.5,
+    color: colors.brandPrimary,
+  },
+  itemizedSummaryStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: colors.bgSurface,
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
+    borderRadius: radius.md,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 10,
+  },
+  itemizedSummaryCol: {
+    flex: 1,
+    gap: 2,
+  },
+  itemizedSummaryColRight: {
+    flex: 1,
+    alignItems: 'flex-end',
+    gap: 2,
+  },
+  itemizedSummaryLabel: {
     fontFamily: fonts.bodyMedium,
     fontSize: 11,
-    color: colors.brandPrimary,
+    color: colors.textSecondary,
+  },
+  itemizedSummaryValue: {
+    fontFamily: fonts.monoBold,
+    fontSize: 14,
+    color: colors.textPrimary,
+  },
+  itemizedSummaryCost: {
+    fontFamily: fonts.monoMedium,
+    fontSize: 13,
+    color: colors.textSecondary,
   },
   textarea: {
     minHeight: 88,
