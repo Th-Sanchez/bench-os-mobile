@@ -359,6 +359,47 @@ export function buildOrderWarrantyReceiptHtml({
               )}</p>
             </div>
           </div>
+
+          ${
+            item.quoteParts && item.quoteParts.length > 0
+              ? `
+            <div class="item-parts-box">
+              <div class="item-parts-title">${
+                isPt ? 'Peças Substituídas & Valores' : 'Replaced Parts Breakdown'
+              }</div>
+              ${item.quoteParts
+                .map((p) => {
+                  const qty = Math.max(1, Number(p.quantity) || 1);
+                  const label = qty > 1 ? `${qty}× ${p.name}` : p.name;
+                  return `<div class="item-parts-row"><span class="item-parts-name">${escapeHtml(
+                    label
+                  )}</span><span class="item-parts-price">${escapeHtml(
+                    formatMoney(Number(p.lineTotal) || 0, locale)
+                  )}</span></div>`;
+                })
+                .join('')}
+              ${
+                Number(item.laborCost) > 0
+                  ? `<div class="item-parts-subrow"><span>${
+                      isPt ? 'Mão de obra' : 'Labor'
+                    }</span><span class="item-parts-price">${escapeHtml(
+                      formatMoney(Number(item.laborCost) || 0, locale)
+                    )}</span></div>`
+                  : ''
+              }
+              ${
+                Number(item.discount) > 0
+                  ? `<div class="item-parts-subrow" style="color:#059669"><span>${
+                      isPt ? 'Desconto' : 'Discount'
+                    }</span><span class="item-parts-price">- ${escapeHtml(
+                      formatMoney(Number(item.discount) || 0, locale)
+                    )}</span></div>`
+                  : ''
+              }
+            </div>
+          `
+              : ''
+          }
         </div>
       `;
     })
@@ -748,6 +789,49 @@ export function buildOrderWarrantyReceiptHtml({
       color: #1E293B;
       font-size: 11.5px;
       white-space: pre-wrap;
+    }
+    .item-parts-box {
+      margin-top: 7px;
+      padding: 7px 10px;
+      border: 1px solid #E2E8F0;
+      border-radius: 7px;
+      background: #F8FAFC;
+    }
+    .item-parts-title {
+      font-size: 9px;
+      font-weight: 800;
+      letter-spacing: 0.6px;
+      color: #64748B;
+      text-transform: uppercase;
+      margin-bottom: 4px;
+    }
+    .item-parts-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 10px;
+      font-size: 11px;
+      color: #1E293B;
+      padding: 2px 0;
+    }
+    .item-parts-name {
+      font-weight: 500;
+    }
+    .item-parts-price {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .item-parts-subrow {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 10px;
+      font-size: 11px;
+      color: #475569;
+      border-top: 1px dashed #CBD5E1;
+      margin-top: 4px;
+      padding-top: 4px;
     }
     .pending-note {
       background: #FFFBEB;

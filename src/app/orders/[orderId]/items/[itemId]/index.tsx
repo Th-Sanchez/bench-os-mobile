@@ -1179,6 +1179,27 @@ export default function ApplianceDetailScreen() {
               <Text style={styles.priceLabel}>{locale === 'pt-BR' ? 'Peças' : 'Parts'}</Text>
               <Text style={styles.priceValue}>{formatCurrency(item.partsCost)}</Text>
             </View>
+            {item.quoteParts && item.quoteParts.length > 0 ? (
+              <View style={styles.quotePartsBreakdownBox}>
+                {item.quoteParts.map((part, idx) => (
+                  <View key={`${part.partCatalogId ?? part.name}-${idx}`} style={styles.quotePartDetailRow}>
+                    <View style={styles.quotePartDetailLeft}>
+                      <Text style={styles.quotePartDetailName} numberOfLines={2}>
+                        {part.name}
+                      </Text>
+                      {part.quantity > 1 ? (
+                        <Text style={styles.quotePartDetailMeta}>
+                          {part.quantity}× {formatCurrency(part.unitPrice)}
+                        </Text>
+                      ) : null}
+                    </View>
+                    <Text style={styles.quotePartDetailValue}>
+                      {formatCurrency(part.lineTotal)}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            ) : null}
             <View style={styles.priceRow}>
               <Text style={styles.priceLabel}>
                 {locale === 'pt-BR' ? 'Desconto' : 'Discount'}
@@ -2122,6 +2143,40 @@ const styles = StyleSheet.create({
   },
   discountValue: {
     color: colors.brandPrimary,
+  },
+  quotePartsBreakdownBox: {
+    backgroundColor: colors.bgCanvas,
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
+    borderRadius: radius.md,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    gap: 6,
+  },
+  quotePartDetailRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  quotePartDetailLeft: {
+    flex: 1,
+    gap: 1,
+  },
+  quotePartDetailName: {
+    fontFamily: fonts.bodyMedium,
+    fontSize: 12.5,
+    color: colors.textPrimary,
+  },
+  quotePartDetailMeta: {
+    fontFamily: fonts.monoMedium,
+    fontSize: 11,
+    color: colors.textMuted,
+  },
+  quotePartDetailValue: {
+    fontFamily: fonts.monoBold,
+    fontSize: 12.5,
+    color: colors.textPrimary,
   },
   boldDivider: {
     height: 2,
